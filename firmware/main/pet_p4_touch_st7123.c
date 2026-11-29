@@ -4,6 +4,13 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
+#if PET_P4_GY430
+#include "bsp/gy430_geometry.h"
+#define ST7123_Y_LIMIT GY430_PANEL_HEIGHT
+#else
+#define ST7123_Y_LIMIT 640
+#endif
+
 enum { MAX_SLOTS = 10, SLOT_BYTES = 7 };
 
 static esp_err_t read_reg(i2c_master_dev_handle_t device, uint16_t reg, uint8_t *data, size_t len) {
@@ -29,7 +36,7 @@ static esp_err_t identify(i2c_master_dev_handle_t device, uint8_t *slots) {
   esp_err_t err = read_reg(device, 0x0005, first, sizeof(first));
   if (err != ESP_OK) return err;
   unsigned x = be16(first), y = be16(first + 2);
-  if (!((x == 480 && y == 640) || (x == 479 && y == 639)) ||
+  if (!((x == 480 && y == ST7123_Y_LIMIT) || (x == 479 && y == ST7123_Y_LIMIT - 1)) ||
       first[4] == 0 || first[4] > MAX_SLOTS) return ESP_ERR_NOT_SUPPORTED;
 
   // Require a running scanner and stable read-only fields. There is no
@@ -83,7 +90,7 @@ esp_err_t pet_st7123_read(const pet_st7123_t *touch, pet_st7123_frame_t *frame) 
     const uint8_t *p = data + slot * SLOT_BYTES;
     if (!(p[0] & 0x80)) continue;
     unsigned x = be16(p) & 0x3fff, y = be16(p + 2) & 0x3fff;
-    if (x >= 480 || y >= 640) return ESP_ERR_INVALID_RESPONSE;
+    if (x >= 480 || y >= ST7123_Y_LIMIT) return ESP_ERR_INVALID_RESPONSE;
     ++frame->count;
     frame->slot = slot;
     frame->x = x;

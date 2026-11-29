@@ -1,0 +1,8 @@
+{
+  "bundle": {
+    "resources": {
+      "firmware/esp32-p4/firmware-gy430-v1.bin": "firmware/esp32-p4/firmware-gy430-v1.bin",
+      "firmware/esp32-p4/firmware-gy430-v3.bin": "firmware/esp32-p4/firmware-gy430-v3.bin"
+    }
+  }
+}

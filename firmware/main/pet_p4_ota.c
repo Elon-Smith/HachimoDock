@@ -401,6 +401,12 @@ static const char *begin_transfer(const char *transfer_id, const char *sha256,
     clear_transfer(false);
     return "invalid metadata or no inactive OTA partition";
   }
+#if PET_P4_GY430
+  if (g_update_partition->size != 0x380000 || size > 0x380000 - 128 * 1024) {
+    clear_transfer(false);
+    return "GY430 firmware must leave 128 KiB in its 3.5 MiB OTA slot";
+  }
+#endif
   if (size > g_update_partition->size) {
     clear_transfer(false);
     return "firmware image exceeds OTA partition";
@@ -663,11 +669,18 @@ static const char *commit_transfer(bool wireless, uint8_t *installed_digest) {
     return "firmware project identity mismatch";
   }
 #if PET_P4_SYSTEM_WIFI
-  if (wireless) {
+#if PET_P4_GY430
+  const char suffix[] = "-gy430";
+  const bool check_board = true;
+#else
+  const char suffix[] = "-wifi6";
+  const bool check_board = wireless;
+#endif
+  if (check_board) {
     const size_t n = strnlen(image_desc.version, sizeof(image_desc.version));
-    if (n < 6 || n == sizeof(image_desc.version) || memcmp(image_desc.version + n - 6, "-wifi6", 6)) {
+    if (n < 6 || n == sizeof(image_desc.version) || memcmp(image_desc.version + n - 6, suffix, 6)) {
       clear_transfer(false);
-      return "wireless firmware requires a Wi-Fi 6 image";
+      return "firmware board profile mismatch";
     }
   }
   // Read the validated target's native digest before changing boot metadata.

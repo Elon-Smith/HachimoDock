@@ -11,6 +11,7 @@ from pathlib import Path
 def bound_chip_image(source, target, env):
     project = Path(env.subst("$PROJECT_DIR"))
     config = (project / ("sdkconfig." + env.subst("$PIOENV"))).read_text(encoding="utf-8")
+    flash_size = env.GetProjectOption("board_build.flash_size", "32MB")
     family = env.GetProjectOption("custom_p4_chip_family", "v1")
     expected = (300, 399) if family == "v3" else (1, 199)
     values = tuple(int(re.search(r"^CONFIG_ESP_REV_" + key + r"_FULL=(\d+)$", config, re.M)[1])
@@ -32,7 +33,7 @@ def bound_chip_image(source, target, env):
     app_flags = " --elf-sha256-offset 0xb0" if output.name == "firmware.bin" else ""
     command = ("$ERASETOOL --chip esp32p4 elf2image"
                " --flash-mode ${__get_board_flash_mode(__env__)}"
-               " --flash-freq ${__get_board_f_image(__env__)} --flash-size 32MB"
+               " --flash-freq ${__get_board_f_image(__env__)}" f" --flash-size {flash_size}"
                f" --min-rev-full {values[0]} --max-rev-full {values[1]}"
                f'{app_flags} -o "{output}" "{elf}"')
     result = env.Execute(command)
@@ -48,11 +49,11 @@ def bound_chip_image(source, target, env):
         budget = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(budget)
         size_tool = env.subst("$CC").replace("gcc", "size")
-        budget.check(output, project / "partitions.csv", size_tool)
+        budget.check(output, project / env.GetProjectOption("board_build.partitions", "partitions.csv"), size_tool)
         # Re-merge from bounded inputs so no generated image keeps stale limits.
         merged = output.with_name("firmware.factory.bin")
         command = ("$ERASETOOL --chip esp32p4 merge-bin --flash-mode dio"
-                   f' --flash-freq 80m --flash-size 32MB -o "{merged}"')
+                   f' --flash-freq 80m --flash-size {flash_size} -o "{merged}"')
         for offset, path in env.get("FLASH_EXTRA_IMAGES", []):
             command += f' {offset} "{env.subst(path)}"'
         command += f' {env.subst("$ESP32_APP_OFFSET") or "0x10000"} "{output}"'

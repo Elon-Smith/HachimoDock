@@ -18,6 +18,9 @@ extern "C" {
 #define PET_P4_BUILTIN_APPEARANCE_SLOT 0
 #define PET_P4_RAW_APPEARANCE_SLOT 1
 
+#if PET_P4_GY430
+void pet_p4_raw_assets_media_changed(void);
+#endif
 bool pet_p4_raw_assets_available(void);
 unsigned long long pet_p4_raw_assets_capacity_bytes(void);
 bool pet_p4_raw_assets_slot_available(int slot);

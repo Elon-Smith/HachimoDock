@@ -11,8 +11,15 @@
 #include "sdkconfig.h"
 
 #define BSP_LCD_ST7102_LANES 2
+#if PET_P4_GY430
+#include "bsp/gy430_geometry.h"
+#define BSP_LCD_ST7102_LANE_MBPS 820
+// Vendor example requests 37.8 MHz through this integer-MHz ESP-IDF field.
+#define BSP_LCD_ST7102_CLOCK_MHZ 37
+#else
 #define BSP_LCD_ST7102_LANE_MBPS 600
 #define BSP_LCD_ST7102_CLOCK_MHZ 40
+#endif
 
 #if BSP_LCD_PANEL_AUTO
 #define BSP_LCD_NV3049_LANES 2

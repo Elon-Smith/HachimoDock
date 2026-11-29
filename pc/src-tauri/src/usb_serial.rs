@@ -4269,8 +4269,10 @@ impl UsbSerialManager {
         if let Some(directory) = rollback_directory {
             crate::firmware_rollback::ensure_allowed(directory, &expected_board_device_id, &digest)?;
         }
-        let identifies_board = descriptor.version.ends_with("-wifi6") || descriptor.version.ends_with("-pico");
-        if identifies_board {
+        let identifies_board = P4BoardModel::from_image_version(&descriptor.version).is_some();
+        let gy430 = status.capabilities.pointer("/firmwareUpdate/hardwareBoardModel")
+            .and_then(serde_json::Value::as_str) == Some("gy430");
+        if identifies_board || gy430 {
             let board = board_model_from_device(&status.capabilities, confirmed_board_model)?;
             if !board.image_version_matches(&descriptor.version) {
                 return Err("固件板型与当前 USB 设备不匹配".into());
@@ -11671,7 +11673,7 @@ manager.activate_memory_test_connection();
 
     #[test]
     fn firmware_image_limit_matches_the_current_ota_partition() {
-        assert_eq!(P4_FIRMWARE_MAX_IMAGE_SIZE, 0x300000);
+        assert_eq!(P4_FIRMWARE_MAX_IMAGE_SIZE, 0x380000);
     }
 
     #[test]

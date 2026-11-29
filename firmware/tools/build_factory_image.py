@@ -405,7 +405,11 @@ CURRENT_DATA_LAYOUT = {
 }
 
 
-def validate_factory_partition_layout(project_dir: Path, build_dir: Path) -> dict:
+GY_DATA_LAYOUT = {"storage": (0x720000, 0x4E0000), "appearance0": (0xC00000, 0x400000)}
+GY_FAMILIES = frozenset(("welcome", "idle.wandering", "touch.lick", "working.thinking", "waiting_user", "done", "error"))
+
+
+def validate_factory_partition_layout(project_dir: Path, build_dir: Path, gy430: bool = False) -> dict:
     """Reject stale generated tables before merging relocated resource images.
 
     This only validates build artifacts; it never migrates or formats a device.
@@ -414,8 +418,13 @@ def validate_factory_partition_layout(project_dir: Path, build_dir: Path) -> dic
                 "ota_0": (0x10000, 0x300000),
                 "ota_1": (0x310000, 0x300000),
                 "otadata": (0x610000, 0x2000), **CURRENT_DATA_LAYOUT}
+    table_name = "partitions.gy16.csv" if gy430 else "partitions.csv"
+    if gy430:
+        expected = {"nvs": expected["nvs"], "phy_init": expected["phy_init"],
+                    "ota_0": (0x10000, 0x380000), "ota_1": (0x390000, 0x380000),
+                    "otadata": (0x710000, 0x2000), **GY_DATA_LAYOUT}
     for label, bounds in expected.items():
-        if partition_entry(project_dir / "partitions.csv", label) != bounds:
+        if partition_entry(project_dir / table_name, label) != bounds:
             raise ValueError("factory requires the current 17MiB appearance / dual 3MiB OTA layout: " + label)
     expected_types = {"nvs": (1, 2), "phy_init": (1, 1),
                       "ota_0": (0, 0x10), "ota_1": (0, 0x11),
@@ -449,7 +458,8 @@ def validate_factory_partition_layout(project_dir: Path, build_dir: Path) -> dic
         raise ValueError("generated partition table MD5 is missing")
     if entries != expected:
         raise ValueError("stale/legacy partitions.bin; rebuild before factory merge; OTA cannot migrate layouts")
-    return {"id": "p4-storage-plus2m-ota3m-appearance17m-v2", "appearanceBytes": 0x1100000,
+    return {"id": "gy430-16m-ab-v1" if gy430 else "p4-storage-plus2m-ota3m-appearance17m-v2",
+            "appearanceBytes": 0x400000 if gy430 else 0x1100000,
             "otaUpdatesPartitionTable": False, "legacyMigrationRequired": True,
             "partitions": {label: {"offset": f"0x{offset:x}", "bytes": size}
                            for label, (offset, size) in expected.items()}}
@@ -692,6 +702,14 @@ def build_default_appearance_tree(
             f"P4 ready manifest packId mismatch: {actual_pack_id!r} != {expected_pack_id!r}"
         )
 
+    gy430 = config.get("board") == "gy430"
+    if gy430:
+        families = [f for f in ready_manifest["families"] if f["family"] in GY_FAMILIES]
+        if len(families) != 7 or {f["family"] for f in families} != GY_FAMILIES:
+            raise ValueError("GY430 fallback requires seven distinct original families")
+        ready_manifest["families"] = families
+        ready_manifest["packId"] = hashlib.sha256(("gy430-fallback-v1:" + actual_pack_id).encode()).hexdigest()
+        ready_manifest_bytes = json.dumps(ready_manifest, separators=(",", ":")).encode()
     spiffs_tree = build_dir / SPIFFS_TREE_NAME
     reset_generated_directory(spiffs_tree, build_dir)
     font = (project_dir / "assets/fonts/bubble32-v1.fpk").read_bytes()
@@ -746,13 +764,12 @@ def build_default_appearance_tree(
         data=ready_manifest_bytes,
     )
     logical_files.append(P4_MANIFEST_LOGICAL_PATH)
-    partition_path = project_dir / "partitions.csv"
+    partition_path = project_dir / ("partitions.gy16.csv" if gy430 else "partitions.csv")
     _, builtin_partition_bytes = partition_entry(
         partition_path, BUILTIN_APPEARANCE_PARTITION_LABEL
     )
-    _, custom_partition_bytes = partition_entry(
-        partition_path, CUSTOM_APPEARANCE_PARTITION_LABEL
-    )
+    custom_partition_bytes = (0x880000 if gy430 else
+                              partition_entry(partition_path, CUSTOM_APPEARANCE_PARTITION_LABEL)[1])
     builtin_capacity_bytes = builtin_partition_bytes - RAW_APPEARANCE_HEADER_BYTES
     custom_capacity_bytes = custom_partition_bytes - RAW_APPEARANCE_HEADER_BYTES
     required_raw_bytes = raw_payload_bytes + max(0, len(raw_files) - 1) * 3
@@ -780,6 +797,7 @@ def build_default_appearance_tree(
         "spiffsPayloadBytes": spiffs_payload_bytes,
         "rawPayloadBytes": raw_payload_bytes,
         "rawCapacityBytes": min(builtin_capacity_bytes, custom_capacity_bytes),
+        "partitionFile": partition_path.name,
         "rawFiles": raw_files,
         "tree": spiffs_tree,
     }
@@ -789,6 +807,7 @@ def build_raw_appearance_image(
     project_dir: Path,
     build_dir: Path,
     appearance_summary: dict,
+    *, card_file: Path | None = None,
 ) -> tuple[Path, int, int]:
     raw_files = appearance_summary["rawFiles"]
     if not raw_files or len(raw_files) > RAW_APPEARANCE_MAX_FILES:
@@ -796,9 +815,11 @@ def build_raw_appearance_image(
             f"factory raw appearance requires 1-{RAW_APPEARANCE_MAX_FILES} video files"
         )
     offset, size = partition_entry(
-        project_dir / "partitions.csv", BUILTIN_APPEARANCE_PARTITION_LABEL
+        project_dir / appearance_summary.get("partitionFile", "partitions.csv"), BUILTIN_APPEARANCE_PARTITION_LABEL
     )
     output = build_dir / RAW_APPEARANCE_IMAGE_NAME
+    if card_file:
+        output = card_file
     image = bytearray(b"\xff" * size)
     entries: list[tuple[int, int, int, int]] = []
     cursor = RAW_APPEARANCE_HEADER_BYTES
@@ -829,7 +850,7 @@ def build_raw_appearance_image(
         )
         struct.pack_into("<QIIQ", header, entry_offset, *entry)
 
-    output.write_bytes(image)
+    output.write_bytes(image[:cursor] if card_file else image)
     return output, offset, size
 
 
@@ -842,7 +863,7 @@ def build_spiffs_image(
 ) -> tuple[Path, int, int]:
     spiffs = config["spiffs"]
     offset, size = partition_entry(
-        project_dir / "partitions.csv", str(spiffs["partitionLabel"])
+        project_dir / ("partitions.gy16.csv" if config.get("board") == "gy430" else "partitions.csv"), str(spiffs["partitionLabel"])
     )
     output = build_dir / SPIFFS_IMAGE_NAME
     if output.exists():
@@ -941,7 +962,7 @@ def application_board_model(build_dir: Path):
     # Artifact identity comes from the actual application, not a mutable CMake label.
     # This does not identify the physical board; the flashing guide requires that check.
     version = application_version(build_dir)
-    return next((board for board in ("pico", "wifi6") if version.endswith("-" + board)), None)
+    return next((board for board in ("pico", "wifi6", "gy430") if version.endswith("-" + board)), None)
 
 
 def build_factory_image(
@@ -964,11 +985,13 @@ def build_factory_image(
             raise ValueError("unknown factory display profile")
         if factory_nvs is None:
             raise ValueError("factory display profile requires provisioned NVS")
-    layout = validate_factory_partition_layout(project_dir, build_dir)
-    if (spiffs_offset != CURRENT_DATA_LAYOUT["storage"][0]
-            or spiffs_image.stat().st_size != CURRENT_DATA_LAYOUT["storage"][1]
-            or raw_appearance_offset != CURRENT_DATA_LAYOUT["appearance0"][0]
-            or raw_appearance_image.stat().st_size != CURRENT_DATA_LAYOUT["appearance0"][1]):
+    gy430 = application_board_model(build_dir) == "gy430"
+    layout = validate_factory_partition_layout(project_dir, build_dir, gy430)
+    bounds = GY_DATA_LAYOUT if gy430 else CURRENT_DATA_LAYOUT
+    if (spiffs_offset != bounds["storage"][0]
+            or spiffs_image.stat().st_size != bounds["storage"][1]
+            or raw_appearance_offset != bounds["appearance0"][0]
+            or raw_appearance_image.stat().st_size != bounds["appearance0"][1]):
         raise ValueError("factory resource images do not match the current partition layout")
     flasher, segments = resolve_flash_segments(build_dir)
     chip_bounds = image_revision_range((build_dir / "firmware.bin").read_bytes())
@@ -976,6 +999,8 @@ def build_factory_image(
         raise ValueError("factory bootloader and application chip revisions differ")
     settings = flasher["flash_settings"]
     flash_size = parse_flash_size(str(settings["flash_size"]))
+    if gy430 and (flash_size != 0x1000000 or (build_dir / "firmware.bin").stat().st_size > 0x380000 - 0x20000):
+        raise ValueError("GY430 requires 16 MiB and at least 128 KiB spare in each OTA slot")
     segments.append((spiffs_offset, spiffs_image.resolve()))
     segments.append((raw_appearance_offset, raw_appearance_image.resolve()))
     nvs = layout["partitions"]["nvs"]
@@ -1045,7 +1070,7 @@ def build_factory_image(
         "chipRevisionMin": chip_bounds[0],
         "chipRevisionMax": chip_bounds[1],
         "chipFamily": "v3" if chip_bounds[0] >= 300 else "v1",
-        "project": "pet_manager_p4_runtime",
+        "project": "pet_p4_gy430_runtime" if gy430 else "pet_manager_p4_runtime",
         "version": application_version(build_dir),
         "boardModel": application_board_model(build_dir),
         "chip": str(flasher.get("extra_esptool_args", {}).get("chip", "esp32p4")),
@@ -1129,6 +1154,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     build_dir = Path(args.build_dir).expanduser().resolve()
     project_dir = find_project_dir(build_dir, args.project_dir)
     config = load_factory_config(project_dir, args.config)
+    if application_board_model(build_dir) == "gy430":
+        config["board"] = "gy430"
     spiffsgen = resolve_spiffsgen(args.spiffsgen)
     esptool = resolve_esptool(args.esptool)
     output = (

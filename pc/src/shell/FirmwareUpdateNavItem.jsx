@@ -94,7 +94,7 @@ export default function FirmwareUpdateNavItem({ usb = {}, wifi }) {
     (bundledFirmware?.rollbackBlocked || rollbackBoardId === boardDeviceId);
   const requiresBoardChoice = currentProbe?.info === null && !awaitingBoardProbe && !currentCompletion && !usbRollback;
   const boardDialogOpen = requiresBoardChoice && choosingBoard === probeKey && !pending;
-  const boardLabel = { wifi6: "WiFi6", pico: "Pico" }[bundledFirmware?.boardModel || currentCompletion?.boardModel];
+  const boardLabel = { wifi6: "WiFi6", pico: "Pico", gy430: "GY 4.3″" }[bundledFirmware?.boardModel || currentCompletion?.boardModel];
   useExitProtection(pending ? "固件升级中，请等待设备重新连接并校验完成" : "");
 
   useEffect(() => {

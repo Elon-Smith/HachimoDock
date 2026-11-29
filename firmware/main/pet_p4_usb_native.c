@@ -31,6 +31,9 @@
 #include "pet_p4_diagnostics.h"
 #include "pet_p4_ota.h"
 #include "pet_p4_raw_assets.h"
+#if PET_P4_GY430
+#include "gy430_card.h"
+#endif
 #include "pet_p4_renderer.h"
 #include "pet_p4_usb_native.h"
 
@@ -273,6 +276,11 @@ __attribute__((noinline, optimize("Oz")))
 static bool clear_slot_files(int slot) {
   pet_p4_renderer_set_asset_preparation_suspended(true);
   if (slot < 0 || slot > 1) return false;
+#if PET_P4_GY430
+  char error[96];
+  return slot == 1 && gy430_card_clear_metadata() &&
+         (g_native_preserve_raw || pet_p4_raw_assets_invalidate(error, sizeof(error)));
+#endif
   char prefix[8];
   snprintf(prefix, sizeof(prefix), "s%d_", slot);
   while (true) {

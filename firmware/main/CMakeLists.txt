@@ -131,6 +131,7 @@ idf_component_register(
     "pet_p4_ota.c"
     "pet_p4_protocol.c"
     "pet_p4_board_probe.c"
+    "gy430_card.c"
     "pet_p4_raw_assets.c"
     "pet_p4_stats.c"
     "pet_p4_touch.c"

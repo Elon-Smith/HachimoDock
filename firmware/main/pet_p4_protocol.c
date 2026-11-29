@@ -73,6 +73,9 @@
 #include "pet_p4_app_store.h"
 #include "pet_p4_ota.h"
 #include "pet_p4_raw_assets.h"
+#if PET_P4_GY430
+#include "gy430_card.h"
+#endif
 #include "pet_p4_renderer.h"
 #include "pet_p4_bubble_pixels.h"
 #include "pet_p4_touch.h"
@@ -110,16 +113,23 @@
 
 static const char *TAG = "pet-p4-protocol";
 static pet_boot_identity_t g_boot_identity;
+#if PET_P4_GY430
+static const char *g_factory_board_model = "gy430";
+#else
 static const char *g_factory_board_model;
+#endif
 enum { BOARD_PROBE_WAITING, BOARD_PROBE_UNKNOWN, BOARD_PROBE_WIFI6 };
 static atomic_int g_board_probe;
 
 bool pet_p4_is_wifi6_hardware(void) {
+#if PET_P4_GY430
+  return true;
+#endif
   if (g_factory_board_model) return strcmp(g_factory_board_model, "wifi6") == 0;
   return atomic_load_explicit(&g_board_probe, memory_order_acquire) == BOARD_PROBE_WIFI6;
 }
 
-static void load_factory_board_model(const char *board_id) {
+static void __attribute__((unused)) load_factory_board_model(const char *board_id) {
   /* Only the factory provisioner writes this record. An OTA or a board
    * choice in the client must never manufacture evidence of the board. */
   if (!board_id || strlen(board_id) != 15) return;
@@ -135,7 +145,11 @@ static void load_factory_board_model(const char *board_id) {
 }
 
 bool pet_p4_load_board_identity(const char *board_id) {
+#if !PET_P4_GY430
   load_factory_board_model(board_id);
+#else
+  (void)board_id;
+#endif
   return g_factory_board_model != NULL;
 }
 
@@ -846,6 +860,10 @@ int pet_p4_asset_inactive_slot(void) {
 static bool clear_slot_files(int slot) {
   if (!slot_is_valid(slot)) return false;
   pet_p4_renderer_set_asset_preparation_suspended(true);
+#if PET_P4_GY430
+  char error[96];
+  return slot == 1 && gy430_card_clear_metadata() && pet_p4_raw_assets_invalidate(error, sizeof(error));
+#endif
   char prefix[8];
   snprintf(prefix, sizeof(prefix), "s%d_", slot);
   while (true) {
@@ -931,6 +949,19 @@ void pet_p4_asset_transfer_process(pet_p4_runtime_state_t *state,unsigned long l
 
 static void p4_asset_fs_path_for_slot(int slot, const char *logical_path, bool tmp, char *out, size_t out_size) {
   unsigned long long hash = fnv1a64_bytes((const unsigned char *) logical_path, strlen(logical_path));
+#if PET_P4_GY430
+  if (slot == 1) {
+    if (!strcmp(logical_path, "p4/manifest.json"))
+      snprintf(out, out_size, GY_CUSTOM_DIR "/MANIFEST.%s", tmp ? "TMP" : "JSN");
+    else
+      snprintf(out, out_size, GY_CUSTOM_DIR "/s1_%016llx%s", hash, tmp ? ".tmp" : "");
+    return;
+  }
+  if (slot == 0 && !tmp && gy430_card_default() && !strcmp(logical_path, "p4/manifest.json")) {
+    snprintf(out, out_size, GY_CARD_DIR "/DEFAULT.JSN");
+    return;
+  }
+#endif
   if (slot_is_valid(slot)) {
     snprintf(out, out_size, PET_P4_SPIFFS_PREFIX "/s%d_%016llx%s", slot, hash, tmp ? ".tmp" : "");
   } else {
@@ -993,6 +1024,12 @@ static bool p4_asset_manifest_path_for_candidate(int slot, char *out, size_t out
 
 static bool p4_asset_ready_marker_path(int slot, char *out, size_t out_size) {
   if (!slot_is_valid(slot) || !out || out_size == 0) return false;
+#if PET_P4_GY430
+  if (slot == 1 || gy430_card_default()) {
+    snprintf(out, out_size, "%s", slot == 1 ? GY_CUSTOM_DIR "/READY.ID" : GY_CARD_DIR "/DEFAULT.ID");
+    return true;
+  }
+#endif
   snprintf(out, out_size, PET_P4_SPIFFS_PREFIX "/s%d_ready", slot);
   return true;
 }
@@ -1056,6 +1093,9 @@ static bool read_slot_pack_id(int slot, char *out, size_t out_size) {
 }
 
 static bool read_ready_slot_pack_id(int slot, char *out, size_t out_size) {
+#if PET_P4_GY430
+  if (slot == 1 && !gy430_card_custom_valid()) return false;
+#endif
   char manifest_pack_id[PET_P4_PACK_ID_MAX];
   char marker_pack_id[PET_P4_PACK_ID_MAX+2];
   char marker_path[PET_P4_FS_PATH_MAX];
@@ -1485,11 +1525,13 @@ void pet_p4_load_asset_manifest(pet_p4_runtime_state_t *state) {
   file = NULL;
   if (slot_is_valid(g_asset_active_slot)) {
     char ready_pack_id[PET_P4_PACK_ID_MAX];
+#if !PET_P4_GY430
     if (!read_ready_slot_pack_id(g_asset_active_slot, ready_pack_id, sizeof(ready_pack_id)) &&
         pet_p4_asset_slot_has_pack_id(g_asset_active_slot)) {
       ESP_LOGW(TAG, "migrating active pre-marker appearance slot=%d", g_asset_active_slot);
       (void) pet_p4_asset_mark_slot_ready(g_asset_active_slot);
     }
+#endif
     if (read_ready_slot_pack_id(g_asset_active_slot, ready_pack_id, sizeof(ready_pack_id)) &&
         p4_asset_manifest_path_for_candidate(g_asset_active_slot, fs_path, sizeof(fs_path))) {
       file = fopen(fs_path, "rb");
@@ -1524,8 +1566,10 @@ void pet_p4_load_asset_manifest(pet_p4_runtime_state_t *state) {
   }
   ESP_LOGI(TAG, "loaded P4 asset manifest bytes=%u families=%u", (unsigned int) bytes_read, state->asset_family_count);
   if (state->asset_family_count == 0) {
-    ESP_LOGW(TAG, "clearing stale or unusable P4 manifest: no real appearance families");
+    ESP_LOGW(TAG, "unusable P4 manifest: no real appearance families");
+#if !PET_P4_GY430
     remove(fs_path);
+#endif
     state->asset_manifest_json[0] = '\0';
     pet_p4_asset_catalog_init(&state->asset_catalog);
   }
@@ -3042,6 +3086,9 @@ static bool commit_owner_current(pet_p4_runtime_state_t *state,int old_slot,
 static bool write_ready_pack_exact(int slot,const char *pack,bool *changed) {
   char path[PET_P4_FS_PATH_MAX],actual[PET_P4_PACK_ID_MAX];
   if(!p4_asset_ready_marker_path(slot,path,sizeof(path)))return false;
+#if PET_P4_GY430
+  if (slot != 1 || !gy430_card_custom_seal(GY_CUSTOM_DIR "/MANIFEST.JSN")) return false;
+#endif
   *changed=true; /* fopen(wb) itself may truncate before reporting failure. */
   FILE *file=fopen(path,"wb");if(!file)return false;
   bool ok=fprintf(file,"%s\n",pack)==PET_P4_PACK_ID_MAX;
@@ -3515,7 +3562,11 @@ __attribute__((optimize("Oz"))) void pet_p4_add_component_capabilities(cJSON *ca
   if (pet_accessory_ready()) cJSON_AddStringToObject(capabilities,"widgetBleAccessory","p4-ble-read-v1");
 #endif
   if (pet_p4_audio_ready()) cJSON_AddStringToObject(capabilities, "widgetMicLevel", "microphone-level-v1");
+#if PET_P4_GY430
+  cJSON_AddBoolToObject(capabilities, "inputDoublePress", false);
+#else
   cJSON_AddBoolToObject(capabilities, "inputDoublePress", true);
+#endif
 #if PET_P4_SYSTEM_WIFI
   if (pet_p4_is_wifi6_hardware()) {
     cJSON_AddBoolToObject(capabilities, "systemSettings", true);
@@ -3557,7 +3608,11 @@ __attribute__((optimize("Oz"))) void pet_p4_send_hello_for_board(const char *boa
   cJSON *touch_input = cJSON_CreateObject();
   cJSON_AddStringToObject(payload, "boardDeviceId", board_id ? board_id : "p4-unknown");
   cJSON_AddStringToObject(payload, "runtime", "esp-p4");
+#if PET_P4_GY430
+  cJSON_AddStringToObject(payload, "deviceModel", "ESP32-P4-GY / YDP430BT009-V1");
+#else
   cJSON_AddStringToObject(payload, "deviceModel", "ESP32-P4 RISC-V Dual-Core + ESP32-C6");
+#endif
   cJSON_AddStringToObject(payload, "fw", app ? app->version : "");
   cJSON_AddStringToObject(payload, "buildId", PET_P4_BUILD_ID);
   cJSON_AddStringToObject(payload, "gitSha", PET_P4_BUILD_GIT_SHA);
@@ -3569,7 +3624,14 @@ __attribute__((optimize("Oz"))) void pet_p4_send_hello_for_board(const char *boa
   cJSON_AddStringToObject(hardware, "lpCpu", "LP@40MHz");
   cJSON_AddStringToObject(hardware, "onChipSram", "768KB L2MEM + 32KB LP SRAM + 8KB TCM");
   cJSON_AddStringToObject(hardware, "psram", "32MB In-package stacked");
+#if PET_P4_GY430
+  cJSON_AddStringToObject(hardware, "flash", "16MB QSPI NOR Flash");
+  cJSON_AddStringToObject(hardware, "panel", "YDP430BT009-V1 / ST7102");
+  cJSON_AddStringToObject(hardware, "backlight", "always-on");
+  cJSON_AddStringToObject(hardware, "usbC", "CH343P-UART");
+#else
   cJSON_AddStringToObject(hardware, "flash", "32MB QSPI NOR Flash");
+#endif
   cJSON_AddItemToObject(payload, "hardware", hardware);
 
   cJSON_AddNumberToObject(capabilities, "version", 1);
@@ -3630,7 +3692,11 @@ __attribute__((optimize("Oz"))) void pet_p4_send_hello_for_board(const char *boa
   cJSON_AddBoolToObject(capabilities, "voice", audio_ready);
   cJSON_AddBoolToObject(capabilities, "stats", true);
   cJSON_AddBoolToObject(capabilities, "inputs", true);
+#if PET_P4_GY430
+  cJSON_AddBoolToObject(capabilities, "inputConfig", false);
+#else
   cJSON_AddBoolToObject(capabilities, "inputConfig", true);
+#endif
   cJSON_AddBoolToObject(capabilities, "diagnostics", true);
   cJSON_AddBoolToObject(capabilities, "resetReporting", true);
   cJSON_AddBoolToObject(capabilities, "audio", audio_ready || audio_playback_ready);
@@ -3660,20 +3726,27 @@ __attribute__((optimize("Oz"))) void pet_p4_send_hello_for_board(const char *boa
   cJSON_AddNumberToObject(firmware_update, "maxImageBytes", 0x280000);
   cJSON_AddNumberToObject(firmware_update, "chunkBytes", 4 * 1024);
   cJSON_AddStringToObject(firmware_update, "checksum", "sha256");
-  cJSON_AddStringToObject(firmware_update, "projectName", "pet_manager_p4_runtime");
+  cJSON_AddStringToObject(firmware_update, "projectName", app ? app->project_name : "");
   esp_chip_info_t chip_info;
   esp_chip_info(&chip_info);
   cJSON_AddNumberToObject(firmware_update, "chipRevision", chip_info.revision);
   cJSON_AddBoolToObject(firmware_update, "rollback", true);
   cJSON_AddNumberToObject(firmware_update, "validationMs", 8000);
-#if defined(PET_P4_RELEASE_PICO) && PET_P4_RELEASE_PICO
+#if PET_P4_GY430
+  cJSON_AddStringToObject(firmware_update, "boardModel", "gy430");
+  cJSON_AddStringToObject(firmware_update, "layoutId", "gy430-16m-ab-v1");
+#elif defined(PET_P4_RELEASE_PICO) && PET_P4_RELEASE_PICO
   cJSON_AddStringToObject(firmware_update, "boardModel", "pico");
 #else
   cJSON_AddStringToObject(firmware_update, "boardModel", "wifi6");
 #endif
   if (g_factory_board_model) {
     cJSON_AddStringToObject(firmware_update, "hardwareBoardModel", g_factory_board_model);
+#if PET_P4_GY430
+    cJSON_AddStringToObject(firmware_update, "hardwareBoardSource", "gy-board-profile");
+#else
     cJSON_AddStringToObject(firmware_update, "hardwareBoardSource", "factory");
+#endif
 #if PET_P4_HELLO_ASYNC
   } else {
     const int probe = atomic_load_explicit(&g_board_probe, memory_order_acquire);
@@ -3800,6 +3873,7 @@ __attribute__((optimize("Oz"))) void pet_p4_send_hello_for_board(const char *boa
   cJSON_AddBoolToObject(features, "safeReboot", true);
   cJSON_AddItemToObject(capabilities, "features", features);
 
+#if !PET_P4_GY430
   cJSON_AddNumberToObject(controls, "sw1", 50);
   cJSON_AddNumberToObject(controls, "sw2", 49);
   cJSON_AddNumberToObject(controls, "sw3", 5);
@@ -3808,6 +3882,7 @@ __attribute__((optimize("Oz"))) void pet_p4_send_hello_for_board(const char *boa
   cJSON_AddNumberToObject(controls, "encoderA", 2);
   cJSON_AddBoolToObject(controls, "activeLow", true);
   cJSON_AddBoolToObject(controls, "configPersistent", true);
+#endif
   cJSON_AddBoolToObject(controls, "touchscreen", touch_ready);
   cJSON_AddItemToObject(capabilities, "controls", controls);
 

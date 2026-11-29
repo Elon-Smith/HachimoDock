@@ -24,15 +24,21 @@ const FRAME_TIMEOUT: Duration = Duration::from_secs(4);
 
 // Wi-Fi status identifies the board family. Offer a version comparison only
 // when both bundled chip variants agree; chip selection remains in the updater.
-pub(super) fn bundled_wifi6_status(app: &tauri::AppHandle, board_id: &str) -> (Option<&'static str>, bool) {
-    static BUNDLED: OnceLock<(String, [[u8; 32]; 2])> = OnceLock::new();
-    static ATTEMPT: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
-    if BUNDLED.get().is_none() {
-        let Ok(mut attempt) = ATTEMPT.lock() else { return (None, false); };
-        if BUNDLED.get().is_none() && attempt.is_none_or(|last| last.elapsed() >= Duration::from_secs(10)) {
+pub(super) fn bundled_wifi6_status(app: &tauri::AppHandle, board_id: &str, running: &str) -> (Option<&'static str>, bool) {
+    type Bundle = OnceLock<(String, [[u8; 32]; 2])>;
+    static WIFI6: Bundle = OnceLock::new();
+    static GY430: Bundle = OnceLock::new();
+    static ATTEMPTS: [std::sync::Mutex<Option<Instant>>; 2] = [const { std::sync::Mutex::new(None) }; 2];
+    let (board, cache, attempt_lock) = match P4BoardModel::from_image_version(running) {
+        Some(P4BoardModel::Gy430) => (P4BoardModel::Gy430, &GY430, &ATTEMPTS[1]),
+        Some(P4BoardModel::Wifi6) => (P4BoardModel::Wifi6, &WIFI6, &ATTEMPTS[0]),
+        _ => return (None, false),
+    };
+    if cache.get().is_none() {
+        let Ok(mut attempt) = attempt_lock.lock() else { return (None, false); };
+        if cache.get().is_none() && attempt.is_none_or(|last| last.elapsed() >= Duration::from_secs(10)) {
             *attempt = Some(Instant::now());
             let inspect_bundle = || {
-                let board = P4BoardModel::Wifi6;
                 let inspect = |target| {
                     let path = crate::bundled_p4_firmware_path(
                         app,
@@ -48,10 +54,10 @@ pub(super) fn bundled_wifi6_status(app: &tauri::AppHandle, board_id: &str) -> (O
                 let v3 = inspect(P4ChipTarget::Revision(302))?;
                 (v1.version == v3.version).then_some((v1.version, [v1.sha256, v3.sha256]))
             };
-            if let Some(bundle) = inspect_bundle() { let _ = BUNDLED.set(bundle); }
+            if let Some(bundle) = inspect_bundle() { let _ = cache.set(bundle); }
         }
     }
-    let Some((version, digests)) = BUNDLED.get() else { return (None, false); };
+    let Some((version, digests)) = cache.get() else { return (None, false); };
     let blocked = app.path().app_data_dir().is_ok_and(|app_data| {
         let directory = firmware_rollback::directory(&app_data);
         // A board's chip revision cannot change, and installs can only record
@@ -281,7 +287,9 @@ fn install_firmware(
         return Err(error_text(Error::Device));
     }
     let target = P4ChipTarget::Revision(revision);
-    let board = P4BoardModel::Wifi6;
+    let board = P4BoardModel::from_image_version(&status.firmware)
+        .filter(|board| matches!(board, P4BoardModel::Wifi6 | P4BoardModel::Gy430))
+        .ok_or("设备未报告支持无线升级的板型")?;
     let path = match selected {
         Some((path, _)) => path.to_owned(),
         None => crate::bundled_p4_firmware_path(app, usb_serial::bundled_resource_for_device(board, target))?,

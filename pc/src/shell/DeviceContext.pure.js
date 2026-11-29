@@ -113,7 +113,7 @@ export function pairedWifiTarget(status) {
     !/^[0-9a-f]{16}$/.test(status.bootId || "")) return null;
   // Released WiFi6 builds such as R284 identify the dedicated system-settings
   // firmware by version, but predate an explicit flag in their LAN status.
-  const wifi6SettingsFirmware = /^\d+\.\d+\.\d+-p4-r\d+-wifi6$/.test(status.firmware || "");
+  const wifi6SettingsFirmware = /^\d+\.\d+\.\d+-p4-r\d+-(?:wifi6|gy430)$/.test(status.firmware || "");
   return {
     boardDeviceId: status.boardDeviceId,
     bootId: status.bootId,

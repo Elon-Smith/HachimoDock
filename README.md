@@ -55,6 +55,8 @@ HachimoDock（哈基米机）是一台与电脑协作的桌面小伙伴：让 AI
 
 当前预编译客户端支持 Apple silicon Mac 和 Windows x64；不提供 Intel Mac 或 Linux 安装包。macOS 包使用 Developer ID 签名并通过 Apple 公证；Windows 安装器未做 Authenticode 签名。发行包不内置服务 Key。公开源码与安装包的关系见下方“源码与发布对应关系”；[PC 构建](pc/README.md)和[固件构建](firmware/BUILD.md)文档以当前公开源码为准。
 
+GY 核心板配 YDP430BT009-V1 屏请使用本分支的 16 MB 固件和对应的桌面端。参见 [GY430 首刷、TF 卡和接线](docs/hardware/GY430.md)。
+
 ### 按板型和芯片修订版下载完整烧录包
 
 **第一次烧录，建议直接用 ChatGPT、WorkBuddy 等 AI 工具协助。** 下载并解压下表中与设备匹配的完整包，把包内的 `README-FLASHING-CN.md` 交给工具，并告诉它你的电脑系统和板型。可以这样问：「请先帮我核对连接的设备和固件包是否匹配，再按这份说明带我完成首次烧录，并检查写入结果。」

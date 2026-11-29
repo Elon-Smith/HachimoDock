@@ -11,6 +11,7 @@ project_dir = env.subst("$PROJECT_DIR")
 env.Replace(COMPILATIONDB_INCLUDE_TOOLCHAIN=False,
             COMPILATIONDB_PATH=os.path.join(env.subst("$BUILD_DIR"), "platformio_compile_commands.json"))
 env["ENV"]["PET_P4_PROJECT_DIR"] = project_dir
+env["ENV"]["PET_P4_GY430"] = env.GetProjectOption("custom_p4_gy430", "0")
 env["ENV"]["PET_P4_SYSTEM_WIFI"] = env.GetProjectOption("custom_p4_system_wifi", "0")
 if env["ENV"]["PET_P4_SYSTEM_WIFI"] == "1":
     # SCons can reuse a CMake database without reconfiguration. Regenerate even
@@ -32,9 +33,9 @@ env["ENV"]["PET_P4_UART_BAUD_OVERRIDE"] = env.GetProjectOption(
 
 # Use a linker that can resolve the vendor hardware-loop relocations in the
 # pre-v3 H.264 archives. Keep the v1 SDK and compiler for all compilation.
-if env["PIOENV"] == "esp32_p4_wifi6_system_settings_v1":
+if env["PIOENV"] in ("esp32_p4_wifi6_system_settings_v1", "esp32_p4_gy430_v1"):
     linker_dir = os.environ.get("PET_P4_PRE_V3_LINKER_DIR", "")
-    if not os.path.isabs(linker_dir) or not os.access(os.path.join(linker_dir, "ld"), os.X_OK):
+    if not os.path.isabs(linker_dir) or not os.access(os.path.join(linker_dir, "ld.exe" if os.name == "nt" else "ld"), os.X_OK):
         raise RuntimeError("Set PET_P4_PRE_V3_LINKER_DIR to the compatible linker directory")
     env.Append(LINKFLAGS=[f"-B{linker_dir}/"])
 

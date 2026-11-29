@@ -175,6 +175,7 @@ int main(void) {
   pet_p4_wireless_ota_close(peer.owner);
   assert(pet_p4_wireless_ota_commit(&peer, offer.transfer_id, &receipt));
   assert(boot_switches == 1 && aborts == 2 && !locked);
+  assert(!g_sha256_initialized && g_last_activity_ms == 1000);
 }
 ''')
     binary = tmp_path / "test"

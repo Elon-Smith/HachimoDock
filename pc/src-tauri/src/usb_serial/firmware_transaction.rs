@@ -26,7 +26,9 @@ pub(super) const P4_FIRMWARE_FAST_PROTOCOL_SCHEMA: u32 = 6;
 pub(super) const P4_FIRMWARE_IDLE_CLOCK_BUG_SCHEMA: u32 = 5;
 pub(super) const P4_FIRMWARE_CORRUPTION_RETRIES_BEFORE_FALLBACK: usize = 3;
 pub(super) const P4_FIRMWARE_RECOVERY_SUCCESS_STREAK: usize = 32;
-pub(super) const P4_FIRMWARE_MAX_IMAGE_SIZE: usize = 0x300000;
+const LEGACY_OTA_MAX: usize = 0x300000;
+const GY_PROJECT: &str = "pet_p4_gy430_runtime";
+pub(super) const P4_FIRMWARE_MAX_IMAGE_SIZE: usize = 0x380000;
 pub(super) const P4_FIRMWARE_ACK_TIMEOUT: Duration = Duration::from_secs(5);
 // Leave room for a slow flash write or delayed USB delivery. Healthy chunks
 // still advance as soon as their acknowledgement arrives.
@@ -81,8 +83,13 @@ pub(super) enum FirmwareCommandError {
 // Check its current table before any stale-transfer abort or begin/erase.
 pub(super) fn ensure_device_firmware_headroom(status:&Value,image_bytes:usize)->Result<(),String> {
     const MIN_HEADROOM:u64=131_072;
+    let maximum = if status["projectName"].as_str() == Some(GY_PROJECT) {
+        P4_FIRMWARE_MAX_IMAGE_SIZE
+    } else {
+        LEGACY_OTA_MAX
+    };
     let size=status.pointer("/nextPartition/size").and_then(Value::as_u64)
-        .filter(|v|*v>0 && *v<=P4_FIRMWARE_MAX_IMAGE_SIZE as u64 && *v%4096==0)
+        .filter(|v|*v>0 && *v<=maximum as u64 && *v%4096==0)
         .ok_or("无法确认设备实际 OTA 分区容量；未开始更新，也未清除任何传输")?;
     let next=status.pointer("/nextPartition/label").and_then(Value::as_str);
     let running=status.pointer("/runningPartition/label").and_then(Value::as_str);
@@ -97,6 +104,14 @@ pub(super) fn ensure_device_firmware_headroom(status:&Value,image_bytes:usize)->
 #[cfg(test)]mod capacity_tests {
     use super::*;use serde_json::json;
     fn status(size:u64)->Value {json!({"supported":true,"runningPartition":{"label":"ota_0"},"nextPartition":{"label":"ota_1","size":size}})}
+    #[test]
+    fn gy430_accepts_its_physical_slot_and_preserves_headroom() {
+        let mut gy = status(0x380000);
+        assert!(ensure_device_firmware_headroom(&gy, 1024).is_err());
+        gy["projectName"] = GY_PROJECT.into();
+        assert!(ensure_device_firmware_headroom(&gy, 0x360000).is_ok());
+        assert!(ensure_device_firmware_headroom(&gy, 0x360001).is_err());
+    }
     #[test]fn actual_old_and_new_slots_keep_the_same_headroom_boundary(){
         for size in [0x280000,0x300000] {assert!(ensure_device_firmware_headroom(&status(size),size as usize-131072).is_ok());assert!(ensure_device_firmware_headroom(&status(size),size as usize-131071).is_err());}
         assert!(ensure_device_firmware_headroom(&status(0x280000),0x290000).is_err());
@@ -316,9 +331,17 @@ pub(super) fn parse_esp_idf_app_descriptor(firmware: &[u8]) -> Result<EspIdfAppD
         &firmware[descriptor_offset + 48..descriptor_offset + 80],
         "projectName",
     )?;
-    if project_name != P4_FIRMWARE_PROJECT_NAME {
+    let expected_project = if version.ends_with("-gy430") {
+        GY_PROJECT
+    } else {
+        P4_FIRMWARE_PROJECT_NAME
+    };
+    if expected_project != GY_PROJECT && firmware.len() > LEGACY_OTA_MAX {
+        return Err("固件超过该板型的应用分区容量".into());
+    }
+    if project_name != expected_project {
         return Err(format!(
-            "firmware projectName must be {P4_FIRMWARE_PROJECT_NAME}, got {project_name}"
+            "firmware projectName must be {expected_project}, got {project_name}"
         ));
     }
 

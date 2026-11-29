@@ -82,7 +82,7 @@ int main(int argc,char**argv){
     section='.section __TEXT,__const' if sys.platform=='darwin' else '.section .rodata'
     assembly=tmp_path/'font.S'
     assembly.write_text(section+'\n.globl _binary_pet_cn_16_deflate_start\n.globl _binary_pet_cn_16_deflate_end\n'
-        '_binary_pet_cn_16_deflate_start:\n.incbin "'+str(asset)+'"\n_binary_pet_cn_16_deflate_end:\n')
+        '_binary_pet_cn_16_deflate_start:\n.incbin "'+asset.as_posix()+'"\n_binary_pet_cn_16_deflate_end:\n')
     path=tmp_path/'font.c';path.write_text(source);binary=tmp_path/'font'
     subprocess.run(['cc','-std=gnu11','-Wall','-Wextra','-Werror','-fsanitize=address,undefined',
         '-DPET_FONT_BITMAP_PACKED=1','-I',str(tmp_path),'-I',str(ROOT/'main'),

@@ -958,6 +958,10 @@ esp_err_t pet_p4_input_init(void) {
 #if PET_P4_SYSTEM_WIFI
   pet_ble_keyboard_load();
 #endif
+#if PET_P4_GY430
+  // GY has no HachimoDock joystick or encoder daughterboard.
+  return ESP_OK;
+#endif
   gpio_config_t config = {
     .pin_bit_mask = (1ULL << PET_P4_INPUT_SW1_GPIO)
       | (1ULL << PET_P4_INPUT_SW2_GPIO)

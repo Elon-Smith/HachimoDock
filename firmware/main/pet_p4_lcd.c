@@ -6,6 +6,9 @@
  */
 
 #include "pet_p4_lcd.h"
+#if PET_P4_GY430
+#include "esp_cache.h"
+#endif
 #if PET_P4_RENDER_LCD_SPLIT_PROBE
 #include "esp_timer.h"
 #endif
@@ -246,7 +249,11 @@ static esp_err_t force_lcd_backlight_gpio(int level) {
 
 esp_err_t pet_p4_lcd_prepare_boot(void) {
   g_backlight_revealed = false;
+#if PET_P4_GY430
+  g_backlight_status = ESP_OK;
+#else
   g_backlight_status = force_lcd_backlight_gpio(1 - LCD_BACKLIGHT_FORCE_LEVEL);
+#endif
   return g_backlight_status;
 }
 
@@ -286,7 +293,11 @@ esp_err_t pet_p4_lcd_init(void) {
   if (g_panel_handle) return ESP_OK;
 
   bsp_display_config_t config = {0};
-#if BSP_LCD_PANEL_AUTO
+#if PET_P4_GY430
+  config.st7102 = true;
+  atomic_store(&g_selection, "gy430-board");
+  atomic_store(&g_panel_model, PET_LCD_PANEL_ST7102);
+#elif BSP_LCD_PANEL_AUTO
   pet_lcd_profile_t profile = PET_LCD_PROFILE_AUTO;
   const esp_err_t profile_err = load_lcd_profile(&profile);
   if (profile_err != ESP_OK) {
@@ -318,7 +329,15 @@ esp_err_t pet_p4_lcd_init(void) {
   }
 #endif
   ESP_RETURN_ON_ERROR(bsp_display_new(&config, &g_panel_handle, &g_lcd_io), TAG, "initialize display");
-#if BSP_LCD_PANEL_AUTO
+#if PET_P4_GY430
+  void *scanout = NULL;
+  ESP_RETURN_ON_ERROR(esp_lcd_dpi_panel_get_frame_buffer(g_panel_handle, 1, &scanout),
+                      TAG, "get GY scanout");
+  const size_t bytes = GY430_PANEL_WIDTH * GY430_PANEL_HEIGHT * sizeof(uint16_t);
+  memset(scanout, 0, bytes);
+  ESP_RETURN_ON_ERROR(esp_cache_msync(scanout, bytes, ESP_CACHE_MSYNC_FLAG_DIR_C2M),
+                      TAG, "clear GY borders");
+#elif BSP_LCD_PANEL_AUTO
   // Remember a positive identification after the display driver starts. A
   // later boot can use the same display when its optional FPC is detached.
   if (profile_err == ESP_OK && profile == PET_LCD_PROFILE_AUTO &&
@@ -385,6 +404,9 @@ esp_err_t pet_p4_lcd_init(void) {
   // Component/storage migration may run for several seconds after an OTA.
   // Keep the panel hidden until the renderer has committed the first complete
   // frame so the controller's blue reset surface is never shown to the user.
+#if PET_P4_GY430
+  g_backlight_status = ESP_OK;
+#else
   g_backlight_status = bsp_display_backlight_off();
   esp_err_t force_err = config.nv3049 ? ESP_OK : force_lcd_backlight_gpio(1 - LCD_BACKLIGHT_FORCE_LEVEL);
   if (g_backlight_status != ESP_OK || force_err != ESP_OK) {
@@ -393,6 +415,7 @@ esp_err_t pet_p4_lcd_init(void) {
   if (g_backlight_status == ESP_OK && force_err != ESP_OK) {
     g_backlight_status = force_err;
   }
+#endif
   return ESP_OK;
 }
 
@@ -430,6 +453,11 @@ bool pet_p4_lcd_save_brightness(int value) {
 esp_err_t pet_p4_lcd_reveal(void) {
   if (!g_panel_handle) return ESP_ERR_INVALID_STATE;
   if (g_backlight_revealed) return g_backlight_status;
+#if PET_P4_GY430
+  // The unconnected J2 LCD_BL is pulled high by the adapter.
+  g_backlight_revealed = true;
+  return g_backlight_status = ESP_OK;
+#endif
   const bool nv3049 = pet_p4_lcd_panel_model() == PET_LCD_PANEL_NV3049;
   int brightness=50;
 #if PET_P4_SYSTEM_WIFI
@@ -507,7 +535,13 @@ static esp_err_t lcd_draw_core(int x,int y,int width,int height,const uint16_t *
     if (draw_err != ESP_OK && !g_backlight_revealed) g_nv_reveal_on_full_draw = true;
   } else
 #endif
-  draw_err = esp_lcd_panel_draw_bitmap(g_panel_handle, x, y, x + width, y + height, pixels);
+  {
+#if PET_P4_GY430
+    // All callers submit a rotated 480x640 content rectangle, including partial redraws.
+    y += GY430_MARGIN;
+#endif
+    draw_err = esp_lcd_panel_draw_bitmap(g_panel_handle, x, y, x + width, y + height, pixels);
+  }
 #if PET_P4_RENDER_LCD_SPLIT_PROBE
   int64_t submit_end=out?esp_timer_get_time():0;
   if(out){out->valid=true;out->submit_us=pet_lcd_elapsed(submit_begin,submit_end,&out->valid);out->submitted=draw_err==ESP_OK;}

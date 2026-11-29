@@ -34,12 +34,13 @@ def patch(source, output, ar, nm, objcopy):
         patched = tmp / 'libtinyh264_simd.a'
         shutil.copyfile(source, patched)
         found = set()
+        # GNU ar on Windows expands LF when printing binary members to stdout.
+        # Extract straight to files so the ELF bytes remain exact on every host.
+        if any(Path(m).name != m for m in members):
+            raise ValueError('Unexpected archive member path')
+        subprocess.run([ar, 'x', str(source)], cwd=tmp, check=True)
         for member in members:
-            if Path(member).name != member:
-                raise ValueError('Unexpected archive member path')
-            original = subprocess.check_output([ar, 'p', str(source), member])
             obj = tmp / member
-            obj.write_bytes(original)
             undefined = {line.split()[-1] for line in subprocess.check_output(
                 [nm, '-u', str(obj)], text=True).splitlines() if line.split()}
             names = sorted(undefined & RENAMES.keys())

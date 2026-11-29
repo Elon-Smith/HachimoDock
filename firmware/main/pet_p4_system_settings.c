@@ -62,6 +62,9 @@ static void av_input(pet_settings_input_t input) {
   if (page.av_pending) return;
   if (input == PET_SETTINGS_UP && page.selected) --page.selected;
   if (input == PET_SETTINGS_DOWN && page.selected < 3) ++page.selected;
+#if PET_P4_GY430
+  if (page.selected == 1) page.selected = input == PET_SETTINGS_UP ? 0 : 2;
+#endif
   if (input == PET_SETTINGS_ENTER && page.selected >= 2) request_av(page.selected == 2);
   if (page.selected >= 2 || (input != PET_SETTINGS_LEFT && input != PET_SETTINGS_RIGHT)) return;
   int *value = page.selected ? &page.brightness : &page.volume;
@@ -632,6 +635,9 @@ void pet_settings_touch(pet_p4_runtime_state_t *state, int x, int y, unsigned lo
   } else if (page.screen == PET_SETTINGS_AV) {
     if (page.av_pending || x < 24 || x >= 616) return;
     if (y >= 130 && y < 290 && (y-130)%80 < 60 && (x < 130 || x >= 510)) {
+#if PET_P4_GY430
+      if (y >= 210) return;
+#endif
       page.selected = (unsigned)(y-130)/80;
       pet_settings_input(state,x<130?PET_SETTINGS_LEFT:PET_SETTINGS_RIGHT,ts_ms);
     } else if (y >= 392 && y < 452 && (x < 312 || x >= 328)) {

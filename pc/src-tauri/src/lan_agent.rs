@@ -440,7 +440,7 @@ fn read_local_selection(peer: &Peer, boot: &str, request: u8) -> io::Result<Loca
 fn current_status(app: &tauri::AppHandle, peer: Peer) -> Result<PairedLanStatus, String> {
     let (peer, device) = read_peer_with_recovery(peer, query_component_status,
         "无法读取 Wi-Fi 设备状态，请确认设备在线且固件支持无线状态查询。")?;
-    let (version, blocked) = ota::bundled_wifi6_status(app, &device.board_device_id);
+    let (version, blocked) = ota::bundled_wifi6_status(app, &device.board_device_id, &device.firmware);
     // The status payload is at its wire budget, so session selection is
     // advertised by answering selector 4 rather than by a rtcKey bit or field.
     let selection = if device.control_trusted {

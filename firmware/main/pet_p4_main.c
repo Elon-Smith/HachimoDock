@@ -62,6 +62,10 @@
 #include "pet_p4_media.h"
 #include "pet_p4_ota.h"
 #include "pet_p4_protocol.h"
+#if PET_P4_GY430
+#include "gy430_card.h"
+#include "pet_p4_raw_assets.h"
+#endif
 #include "pet_p4_board_probe.h"
 #include "pet_p4_system_settings.h"
 #include "pet_p4_lan.h"
@@ -2302,6 +2306,9 @@ void app_main(void) {
   );
   // Parse the large appearance manifest before any USB/UART receive task can
   // concurrently parse command JSON during boot.
+#if PET_P4_GY430
+  gy430_card_mount();
+#endif
   pet_p4_load_asset_manifest(&g_state);
   // Load cue admission metadata before either receive task can publish audio.
   pet_audio_patch_global_refresh();
@@ -2479,6 +2486,12 @@ void app_main(void) {
     int64_t loop_wait_started_us = pet_p4_gap_clock_us();
 #endif
     xSemaphoreTake(g_state_mutex, portMAX_DELAY);
+#if PET_P4_GY430
+    if (!g_state.asset_transfer_active && gy430_card_recover_pending()) {
+      pet_p4_raw_assets_media_changed();
+      pet_p4_load_asset_manifest(&g_state);
+    }
+#endif
     pet_p4_font_delivery_expire();
 #if PET_P4_GAP_PEAK_CONTEXT
     int64_t loop_held_started_us = pet_p4_gap_clock_us();

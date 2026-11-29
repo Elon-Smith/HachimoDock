@@ -124,6 +124,9 @@ static void touch_task(void *arg) {
   pet_p4_touch_decoder_t decoder;
   pet_p4_pointer_decoder_t pointer = {0};
   int track_id = -1;
+#if PET_P4_GY430
+  bool border_stroke = false;
+#endif
   TickType_t last_wake = xTaskGetTickCount();
   unsigned int consecutive_errors = 0;
   TickType_t sample_period = pdMS_TO_TICKS(PET_P4_TOUCH_SAMPLE_MS);
@@ -175,6 +178,9 @@ static void touch_task(void *arg) {
           continue;
         }
       }
+#if PET_P4_GY430
+      if (fresh && !pressed && !contact_ambiguous) border_stroke = false;
+#endif
       if (pressed) {
         contact_ambiguous = pointer.down && track_id != slot;
         track_id = slot;
@@ -183,7 +189,15 @@ static void touch_task(void *arg) {
           if (!pet_p4_touch_cst328_to_ui(x, y, g_cst328_info.x_resolution,
               g_cst328_info.y_resolution, &ui_x, &ui_y)) err = ESP_ERR_INVALID_RESPONSE;
         } else {
+#if PET_P4_GY430
+          if (!gy430_touch_to_canvas(x, y, &ui_x, &ui_y)) border_stroke = true;
+          if (border_stroke) {
+            pressed = false;
+            contact_ambiguous = true;
+          }
+#else
           pet_p4_touch_panel_to_ui(x, y, &ui_x, &ui_y);
+#endif
         }
         atomic_store(&g_panel_x, x); atomic_store(&g_panel_y, y);
       }
@@ -390,7 +404,7 @@ bool pet_p4_touch_try_st7123(void) {
   }
   g_st7123 = detected;
   g_address = PET_ST7123_ADDRESS;
-  ESP_LOGI(TAG, "ST7102 module clue: ST7123, 480x640, slots=%u", g_st7123.slots);
+  ESP_LOGI(TAG, "ST7102 module clue: ST7123, slots=%u", g_st7123.slots);
   return true;
 }
 
@@ -441,6 +455,9 @@ esp_err_t pet_p4_touch_init(void) {
     if (err != ESP_OK) return g_init_error = err;
     i2c_master_bus_handle_t bus = bsp_i2c_get_handle();
     if (!bus) return g_init_error = ESP_ERR_INVALID_STATE;
+#if PET_P4_GY430
+    return g_init_error = ESP_ERR_NOT_FOUND;
+#endif
     err = configure_legacy_touch(bus);
     if (err != ESP_OK) return g_init_error = err;
   }

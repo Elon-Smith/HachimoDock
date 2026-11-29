@@ -117,3 +117,13 @@ ESP32-P4 的 WASM 组件运行时使用 WAMR。上游许可与归属说明随包
 
 - licenses/WAMR-LICENSE.txt
 - licenses/WAMR-ATTRIBUTIONS.md
+
+## OSPTEK YDP430BT009-V1
+
+The GY430 board profile adapts the ST7102 initialization sequence and DSI timings
+from OSPTEK's 4.3-inch ESP32-P4 example, revision
+[f930bca](https://github.com/osptek/display-tft-4.3inch-480x800/tree/f930bcae66135c5048af2ba31b1c58a35ce5f0d2/examples/esp32p4-idf5-st7102-mipi-lvgl-port-lvgl9).
+Copyright © 2026 OSPTEK 鱼鹰光电. The example is licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+The command table was converted to the existing driver format and RGB565 was selected.
+See the [vendor license](https://github.com/osptek/display-tft-4.3inch-480x800/blob/f930bcae66135c5048af2ba31b1c58a35ce5f0d2/LICENSE).

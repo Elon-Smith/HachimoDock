@@ -13,12 +13,13 @@ const PICO_V1_FIRMWARE_RESOURCE: &str = "firmware/esp32-p4/firmware-pico-v1.bin"
 const PICO_V3_FIRMWARE_RESOURCE: &str = "firmware/esp32-p4/firmware-pico-v3.bin";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum P4BoardModel { Wifi6, Pico }
+pub(crate) enum P4BoardModel { Wifi6, Pico, Gy430 }
 
 impl P4BoardModel {
     fn parse(value: &str) -> Result<Self, String> {
         match value {
             "wifi6" => Ok(Self::Wifi6),
+            "gy430" => Ok(Self::Gy430),
             "pico" => Ok(Self::Pico),
             _ => Err("设备板型无效".into()),
         }
@@ -27,13 +28,15 @@ impl P4BoardModel {
     pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Wifi6 => "wifi6",
+            Self::Gy430 => "gy430",
             Self::Pico => "pico",
         }
     }
 
-    fn from_image_version(version: &str) -> Option<Self> {
+    pub(crate) fn from_image_version(version: &str) -> Option<Self> {
         match version.rsplit_once('-')?.1 {
             "wifi6" => Some(Self::Wifi6),
+            "gy430" => Some(Self::Gy430),
             "pico" => Some(Self::Pico),
             _ => None,
         }
@@ -132,6 +135,8 @@ pub(crate) fn chip_target_from_device(
 
 pub(crate) fn bundled_resource_for_device(board: P4BoardModel, target: P4ChipTarget) -> &'static str {
     match (board, target) {
+        (P4BoardModel::Gy430, P4ChipTarget::Revision(300..=399)) => "firmware/esp32-p4/firmware-gy430-v3.bin",
+        (P4BoardModel::Gy430, _) => "firmware/esp32-p4/firmware-gy430-v1.bin",
         (P4BoardModel::Pico, P4ChipTarget::Revision(300..=399)) => PICO_V3_FIRMWARE_RESOURCE,
         (P4BoardModel::Wifi6, P4ChipTarget::Revision(300..=399)) => V3_FIRMWARE_RESOURCE,
         (P4BoardModel::Pico, _) => PICO_V1_FIRMWARE_RESOURCE,
@@ -161,6 +166,8 @@ mod tests {
     #[test]
     fn board_selection_uses_device_evidence_and_combines_with_chip_revision() {
         let pico = json!({"firmwareUpdate":{"boardModel":"wifi6","hardwareBoardModel":"pico"}});
+        let gy = json!({"firmwareUpdate":{"boardModel":"gy430","hardwareBoardModel":"gy430"}});
+        assert!(board_model_from_device(&gy, Some("wifi6")).is_err());
         let wifi = json!({"firmwareUpdate":{"boardModel":"pico","hardwareBoardModel":"wifi6"}});
         let legacy = json!({"firmwareUpdate":{"boardModel":"wifi6"}});
         assert_eq!(board_model_from_device(&legacy, None).unwrap_err(), BOARD_MODEL_REQUIRED);
@@ -170,6 +177,7 @@ mod tests {
         let invalid = json!({"firmwareUpdate":{"hardwareBoardModel":"other"}});
         assert!(board_model_from_device(&invalid, Some("wifi6")).is_err());
         for (cap, revision, expected) in [
+            (&gy, 100, "firmware/esp32-p4/firmware-gy430-v1.bin"), (&gy, 302, "firmware/esp32-p4/firmware-gy430-v3.bin"),
             (&pico, 100, PICO_V1_FIRMWARE_RESOURCE), (&pico, 302, PICO_V3_FIRMWARE_RESOURCE),
             (&wifi, 100, V1_FIRMWARE_RESOURCE), (&wifi, 302, V3_FIRMWARE_RESOURCE),
         ] {

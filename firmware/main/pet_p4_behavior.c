@@ -260,6 +260,13 @@ static int select_behavior(
       return select_tracked_asset(behavior, index, now_ms);
     }
   }
+#if PET_P4_GY430
+  if (!strncmp(canonical, "working.", 8) || !strncmp(canonical, "idle.", 5)) {
+    index = pet_p4_asset_catalog_find_exact(catalog, canonical);
+    if (index >= 0) return select_tracked_asset(behavior, index, now_ms);
+    canonical = canonical[0] == 'w' ? "working" : "idle";
+  }
+#endif
   if (!strcmp(canonical, "speaking")) {
     index = pet_p4_asset_catalog_find_exact(catalog, "working.browsing");
     if (index >= 0) return select_tracked_asset(behavior, index, now_ms);

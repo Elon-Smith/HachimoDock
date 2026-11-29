@@ -37,6 +37,9 @@ static void render_settings_page(const pet_settings_view_t *settings) {
     unsigned base = 0;
     if (av) {
       for (unsigned i=0; i<2; ++i) {
+#if PET_P4_GY430
+        if (i == 1) break;
+#endif
         int value = i ? settings->brightness : settings->volume, y = 130 + (int)i*80;
         char label[64];
         const char *storage = i ? (settings->brightness_saved ? " 已保存" : "") :

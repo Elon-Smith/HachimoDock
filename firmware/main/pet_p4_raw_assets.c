@@ -67,7 +67,9 @@ typedef struct {
   pet_p4_raw_entry_t entries[PET_P4_RAW_MAX_FILES];
 } pet_p4_raw_cache_t;
 
+#if !PET_P4_GY430
 static const esp_partition_t *g_partitions[PET_P4_RAW_SLOT_COUNT];
+#endif
 static pet_p4_raw_transfer_t g_transfer;
 static pet_p4_raw_cache_t g_caches[PET_P4_RAW_SLOT_COUNT];
 static portMUX_TYPE g_raw_cache_mux = portMUX_INITIALIZER_UNLOCKED;
@@ -128,6 +130,33 @@ static unsigned long long get_u64(const unsigned char *in) {
   return value;
 }
 
+#if PET_P4_GY430
+#include "gy430_card.h"
+typedef struct { int card_slot; uint32_t size, address; } raw_store_t;
+static const raw_store_t card_default = {0, GY_CUSTOM_CAPACITY, 0};
+static const raw_store_t card_custom = {1, GY_CUSTOM_CAPACITY, 0};
+static const raw_store_t flash_default = {-1, 0x400000, 0xc00000};
+
+static const raw_store_t *raw_partition_for_slot(int slot) {
+  if (slot == 1) return gy430_card_present() ? &card_custom : NULL;
+  if (slot != 0) return NULL;
+  if (gy430_card_default()) return &card_default;
+  const esp_partition_t *flash = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, 0x40, "appearance0");
+  if (!flash || flash->address != flash_default.address || flash->size != flash_default.size) return NULL;
+  return &flash_default;
+}
+static esp_err_t raw_read(const raw_store_t *store, size_t offset, void *out, size_t len) {
+  if (store->card_slot >= 0) return gy430_card_read(store->card_slot, offset, out, len) ? ESP_OK : ESP_FAIL;
+  const esp_partition_t *flash = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, 0x40, "appearance0");
+  return flash ? esp_partition_read(flash, offset, out, len) : ESP_ERR_NOT_FOUND;
+}
+static esp_err_t raw_write(const raw_store_t *store, size_t offset, const void *data, size_t len) {
+  return store == &card_custom && gy430_card_write(offset, data, len) ? ESP_OK : ESP_FAIL;
+}
+#else
+typedef esp_partition_t raw_store_t;
+#define raw_read esp_partition_read
+#define raw_write esp_partition_write
 static const esp_partition_t *raw_partition_for_slot(int slot) {
   static const char *labels[PET_P4_RAW_SLOT_COUNT] = {
     "appearance0",
@@ -151,7 +180,9 @@ static const esp_partition_t *raw_partition_for_slot(int slot) {
   return partition;
 }
 
-static const esp_partition_t *raw_partition(void) {
+#endif
+
+static const raw_store_t *raw_partition(void) {
   return raw_partition_for_slot(PET_P4_RAW_APPEARANCE_SLOT);
 }
 
@@ -171,10 +202,15 @@ static bool parse_chunk_index(const char *text, uint32_t *out) {
 }
 
 static bool erase_range_yielding(
-  const esp_partition_t *partition,
+  const raw_store_t *partition,
   uint32_t offset,
   uint32_t size
 ) {
+#if PET_P4_GY430
+  (void)offset;
+  (void)size;
+  return partition == &card_custom && gy430_card_begin();
+#else
   uint32_t erased = 0;
   while (erased < size) {
     uint32_t remaining = size - erased;
@@ -191,6 +227,7 @@ static bool erase_range_yielding(
     vTaskDelay(pdMS_TO_TICKS(2));
   }
   return true;
+#endif
 }
 
 static bool pack_id_is_valid(const char *pack_id) {
@@ -224,6 +261,14 @@ static bool begin_cache_mutation(int slot) {
   return admitted;
 }
 
+#if PET_P4_GY430
+void pet_p4_raw_assets_media_changed(void) {
+  portENTER_CRITICAL(&g_raw_cache_mux);
+  for (int slot = 0; slot < PET_P4_RAW_SLOT_COUNT; ++slot) invalidate_cache_locked(slot);
+  portEXIT_CRITICAL(&g_raw_cache_mux);
+}
+#endif
+
 static void end_cache_mutation(int slot) {
   portENTER_CRITICAL(&g_raw_cache_mux);
   invalidate_cache_locked(slot);
@@ -248,7 +293,7 @@ bool pet_p4_raw_assets_slot_available(int slot) {
 }
 
 unsigned long long pet_p4_raw_assets_slot_capacity_bytes(int slot) {
-  const esp_partition_t *partition = raw_partition_for_slot(slot);
+  const raw_store_t *partition = raw_partition_for_slot(slot);
   if (!partition || partition->size <= PET_P4_RAW_HEADER_BYTES) return 0;
   return (unsigned long long) partition->size - PET_P4_RAW_HEADER_BYTES;
 }
@@ -284,7 +329,7 @@ bool pet_p4_raw_assets_prepare(
   char *error,
   size_t error_size
 ) {
-  const esp_partition_t *partition = raw_partition();
+  const raw_store_t *partition = raw_partition();
   unsigned long long requested;
   uint32_t erase_bytes;
   if (!partition) {
@@ -319,13 +364,17 @@ bool pet_p4_raw_assets_prepare(
 }
 
 bool pet_p4_raw_assets_invalidate(char *error, size_t error_size) {
-  const esp_partition_t *partition = raw_partition();
+  const raw_store_t *partition = raw_partition();
   if (!begin_cache_mutation(PET_P4_RAW_APPEARANCE_SLOT)) {
     set_error(error, error_size, "appearance partition header is busy");
     return false;
   }
   pet_p4_raw_assets_reset_transfer();
+#if PET_P4_GY430
+  bool erased = !partition || gy430_card_invalidate();
+#else
   bool erased = !partition || erase_range_yielding(partition, 0, PET_P4_RAW_ERASE_BYTES);
+#endif
   end_cache_mutation(PET_P4_RAW_APPEARANCE_SLOT);
   if (!erased) {
     set_error(error, error_size, "appearance partition header erase failed");
@@ -342,7 +391,7 @@ bool pet_p4_raw_assets_write_chunk(
   char *error,
   size_t error_size
 ) {
-  const esp_partition_t *partition = raw_partition();
+  const raw_store_t *partition = raw_partition();
   uint32_t chunk_index;
   unsigned long long chunk_checksum;
   bool starts_file;
@@ -399,7 +448,7 @@ bool pet_p4_raw_assets_write_chunk(
     set_error(error, error_size, "raw appearance partition is full");
     return false;
   }
-  if (esp_partition_write(partition, g_transfer.cursor, data, data_len) != ESP_OK) {
+  if (raw_write(partition, g_transfer.cursor, data, data_len) != ESP_OK) {
     set_error(error, error_size, "raw appearance partition write failed");
     return false;
   }
@@ -466,7 +515,7 @@ bool pet_p4_raw_assets_commit_observed(
 ) {
   if (!may_have_changed) {set_error(error,error_size,"missing commit outcome observation");return false;}
   *may_have_changed=false;
-  const esp_partition_t *partition = raw_partition();
+  const raw_store_t *partition = raw_partition();
   unsigned char *header;
   if (!begin_cache_mutation(PET_P4_RAW_APPEARANCE_SLOT)) {
     set_error(error, error_size, "appearance partition header is busy");
@@ -500,7 +549,7 @@ bool pet_p4_raw_assets_commit_observed(
     put_u64(encoded + 16U, g_transfer.entries[i].checksum);
   }
   *may_have_changed=true;
-  if (esp_partition_write(partition, 0, header, PET_P4_RAW_HEADER_BYTES) != ESP_OK) {
+  if (raw_write(partition, 0, header, PET_P4_RAW_HEADER_BYTES) != ESP_OK) {
     free(header);
     end_cache_mutation(PET_P4_RAW_APPEARANCE_SLOT);
     set_error(error, error_size, "raw appearance header commit failed");
@@ -518,7 +567,7 @@ bool pet_p4_raw_assets_commit(const char *pack_id,char *error,size_t error_size)
 }
 
 static bool load_cache(int slot) {
-  const esp_partition_t *partition = raw_partition_for_slot(slot);
+  const raw_store_t *partition = raw_partition_for_slot(slot);
   pet_p4_raw_cache_t *cache = NULL;
   unsigned char *header;
   uint32_t count;
@@ -541,7 +590,7 @@ static bool load_cache(int slot) {
   cache = calloc(1, sizeof(*cache) + PET_P4_RAW_HEADER_BYTES);
   if (!cache) goto complete;
   header = (unsigned char *) (cache + 1);
-  if (esp_partition_read(partition, 0, header, PET_P4_RAW_HEADER_BYTES) != ESP_OK) goto complete;
+  if (raw_read(partition, 0, header, PET_P4_RAW_HEADER_BYTES) != ESP_OK) goto complete;
   /* Only bytes actually read from flash can establish an invalid slot. */
   cache->attempted = true;
   if (memcmp(header, PET_P4_RAW_MAGIC, sizeof(PET_P4_RAW_MAGIC)) != 0
@@ -636,14 +685,14 @@ bool pet_p4_raw_assets_read_all_from_slot(
   unsigned char *out,
   size_t expected_size
 ) {
-  const esp_partition_t *partition = raw_partition_for_slot(slot);
+  const raw_store_t *partition = raw_partition_for_slot(slot);
   uint32_t offset;
   if (slot < 0 || slot >= PET_P4_RAW_SLOT_COUNT
       || !partition || !logical_path || !out || expected_size == 0
       || !pet_p4_raw_assets_locate(slot, logical_path, expected_size, &offset)) {
     return false;
   }
-  return esp_partition_read(partition, offset, out, expected_size) == ESP_OK;
+  return raw_read(partition, offset, out, expected_size) == ESP_OK;
 }
 
 bool pet_p4_raw_assets_stat_for_slot(int slot,const char *pack,const char *path,
@@ -681,8 +730,8 @@ bool pet_p4_raw_assets_locate(int slot,const char *logical_path,size_t expected_
 }
 
 bool pet_p4_raw_assets_read_range(int slot,uint32_t base,size_t total,size_t offset,unsigned char *out,size_t len){
-  const esp_partition_t *partition=raw_partition_for_slot(slot);
+  const raw_store_t *partition=raw_partition_for_slot(slot);
   if(!partition||!out||!len||len>16384U||base<PET_P4_RAW_HEADER_BYTES
      ||offset>total||len>total-offset||base>partition->size||total>partition->size-base)return false;
-  return esp_partition_read(partition,(size_t)base+offset,out,len)==ESP_OK;
+  return raw_read(partition,(size_t)base+offset,out,len)==ESP_OK;
 }
