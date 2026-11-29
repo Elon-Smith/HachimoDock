@@ -159,6 +159,9 @@ def package(a):
                     dest.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(dist.locate_file(item), dest)
         shutil.copy2(PROJECT.parent / "LICENSE", flash / "HachimoDock-LICENSE.txt")
+        (flash / "CH343P-串口驱动.url").write_bytes(
+            b"[InternetShortcut]\r\nURL=https://www.wch.cn/downloads/CH343CDC_EXE.html\r\n"
+        )
         (flash / "开始烧录.cmd").write_bytes(
             b'@echo off\r\ncd /d "%~dp0"\r\nGY430-Flash.exe\r\npause\r\n'
         )
@@ -193,7 +196,20 @@ def package(a):
                     raise ValueError("missing released desktop resources: " + str(base))
                 add_tree(z, base, sub + "/")
             z.write(PROJECT.parent / "THIRD_PARTY_NOTICES.md", "THIRD_PARTY_NOTICES.md")
-            z.write(a.desktop, "Hachimodock.exe")
+            desktop = a.desktop
+            if a.loader:
+                # GNU ld emits separate Tauri and Rust manifests for the same
+                # resource key. Give every language the same Win32 v6 controls
+                # and long-path settings when producing the unsigned GNU build.
+                from PyInstaller.utils.win32.winmanifest import (
+                    create_application_manifest,
+                    write_manifest_to_executable,
+                )
+
+                desktop = staging / "Hachimodock.exe"
+                shutil.copy2(a.desktop, desktop)
+                write_manifest_to_executable(str(desktop), create_application_manifest())
+            z.write(desktop, "Hachimodock.exe")
             bootstrapper = a.resources / "$PLUGINSDIR/MicrosoftEdgeWebview2Setup.exe"
             if bootstrapper.is_file():
                 z.write(bootstrapper, "tools/MicrosoftEdgeWebview2Setup.exe")
