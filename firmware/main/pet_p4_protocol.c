@@ -2443,7 +2443,13 @@ static __attribute__((optimize("Os"))) void handle_asset_topic(pet_p4_runtime_st
         if(ok)ok=run_spiffs_gc_yielding()==ESP_OK;
       }
     }
-    send_asset_ack(asset_phase_capture,&reply,id,"begin",NULL,ok,ok?NULL:"appearance preparation failed");
+    const char *begin_error="appearance preparation failed";
+#if PET_P4_GY430
+    /* GY keeps custom appearances only on the TF card; say so instead of a generic failure. */
+    if(!gy430_card_present())
+      begin_error="GY430 custom appearance needs a mounted FAT32 TF card; insert it and power-cycle";
+#endif
+    send_asset_ack(asset_phase_capture,&reply,id,"begin",NULL,ok,ok?NULL:begin_error);
   }else if(abort){
     bool ok=abort_serial_asset_transfer(NULL);
     send_asset_ack(asset_phase_capture,&reply,id,"abort",NULL,ok,ok?NULL:"appearance cleanup failed");
@@ -3146,6 +3152,11 @@ pet_appearance_commit_result_t pet_p4_appearance_commit_slot(
     char raw_pack[PET_P4_PACK_ID_MAX];
     bool present=pet_p4_raw_assets_committed_pack_id_for_slot(slot,raw_pack,sizeof(raw_pack))
       &&!strcmp(raw_pack,next->pack_id);
+#if PET_P4_GY430
+    /* Card bytes can be damaged behind an intact header. Promote the upload
+     * staged in MEDIA.TMP instead of resealing the old MEDIA.BIN. */
+    if(present&&pet_p4_raw_assets_staged_files())present=false;
+#endif
     if(!present&&!pet_p4_raw_assets_commit_observed(next->pack_id,error,capacity,&raw_changed)) {
       changed|=raw_changed;why="appearance raw header commit failed";goto relock;
     }
@@ -3844,6 +3855,10 @@ __attribute__((optimize("Oz"))) void pet_p4_send_hello_for_board(const char *boa
     "customCapacityBytes",
     (double) pet_p4_raw_assets_capacity_bytes()
   );
+#if PET_P4_GY430
+  cJSON_AddStringToObject(appearance, "customStorage", "tf-card");
+  cJSON_AddBoolToObject(appearance, "customStorageReady", gy430_card_present());
+#endif
   cJSON_AddBoolToObject(appearance, "mp4", false);
   cJSON_AddBoolToObject(appearance, "audio", audio_playback_ready);
   cJSON_AddItemToObject(capabilities, "appearance", appearance);

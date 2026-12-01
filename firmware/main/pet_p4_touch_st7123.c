@@ -6,8 +6,12 @@
 
 #if PET_P4_GY430
 #include "bsp/gy430_geometry.h"
+#include "esp_log.h"
 #define ST7123_Y_LIMIT GY430_PANEL_HEIGHT
+// The production log ceiling is WARN; bring-up needs the identity the module reported.
+#define ST7123_REJECT(...) ESP_LOGW("pet-st7123", __VA_ARGS__)
 #else
+#define ST7123_REJECT(...) ((void)0)
 #define ST7123_Y_LIMIT 640
 #endif
 
@@ -28,7 +32,10 @@ static esp_err_t identify(i2c_master_dev_handle_t device, uint8_t *slots) {
     esp_err_t err = read_reg(device, 0x0001, &status, 1);
     if (err != ESP_OK) return err;
     if (status == 0 || status == 4) break;  // Normal or idle scanning.
-    if (status != 1 || attempt == 4) return ESP_ERR_INVALID_STATE;
+    if (status != 1 || attempt == 4) {
+      ST7123_REJECT("status %u is not scanning", (unsigned)status);
+      return ESP_ERR_INVALID_STATE;
+    }
     vTaskDelay(pdMS_TO_TICKS(40));
   }
   // 0005..000F: X/Y limits, slot count, scan counter, firmware revision.
@@ -37,7 +44,11 @@ static esp_err_t identify(i2c_master_dev_handle_t device, uint8_t *slots) {
   if (err != ESP_OK) return err;
   unsigned x = be16(first), y = be16(first + 2);
   if (!((x == 480 && y == ST7123_Y_LIMIT) || (x == 479 && y == ST7123_Y_LIMIT - 1)) ||
-      first[4] == 0 || first[4] > MAX_SLOTS) return ESP_ERR_NOT_SUPPORTED;
+      first[4] == 0 || first[4] > MAX_SLOTS) {
+    ST7123_REJECT("limits %ux%u slots %u, expected 480x%u", x, y, (unsigned)first[4],
+                  (unsigned)ST7123_Y_LIMIT);
+    return ESP_ERR_NOT_SUPPORTED;
+  }
 
   // Require a running scanner and stable read-only fields. There is no
   // fixed module firmware revision in the supplied example.
@@ -45,13 +56,17 @@ static esp_err_t identify(i2c_master_dev_handle_t device, uint8_t *slots) {
     vTaskDelay(pdMS_TO_TICKS(40));
     err = read_reg(device, 0x0005, next, sizeof(next));
     if (err != ESP_OK) return err;
-    if (memcmp(first, next, 5) || memcmp(first + 7, next + 7, 4)) return ESP_ERR_INVALID_RESPONSE;
+    if (memcmp(first, next, 5) || memcmp(first + 7, next + 7, 4)) {
+      ST7123_REJECT("identity registers changed between reads");
+      return ESP_ERR_INVALID_RESPONSE;
+    }
     unsigned scans = (be16(next + 5) - be16(first + 5)) & 0xffff;
     if (scans > 0 && scans < 0x8000) {
       *slots = first[4];
       return ESP_OK;
     }
   }
+  ST7123_REJECT("scan counter did not advance");
   return ESP_ERR_NOT_SUPPORTED;
 }
 

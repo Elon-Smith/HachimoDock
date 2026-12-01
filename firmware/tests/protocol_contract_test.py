@@ -1825,7 +1825,10 @@ def test_p4_flash_layout_allocates_dual_3m_ota_and_17m_appearance_on_32m_flash()
     assert "factory-flash -Port $Port -FactoryReset" in migration
     assert "Get-FileHash" in migration
     assert "device already uses an A/B partition table" in migration
-    assert "P4_FIRMWARE_MAX_IMAGE_SIZE: usize = 0x300000" in desktop
+    # Only the 16 MiB GY430 project may use its 3.5 MiB slot; others stay at 3 MiB.
+    assert "const LEGACY_OTA_MAX: usize = 0x300000;" in desktop
+    assert "P4_FIRMWARE_MAX_IMAGE_SIZE: usize = 0x380000" in desktop
+    assert 'if expected_project != GY_PROJECT && firmware.len() > LEGACY_OTA_MAX' in desktop
     assert "| `ota_0` | `0x010000` | 3 MiB |" in runtime_readme
     assert "| `ota_1` | `0x310000` | 3 MiB |" in runtime_readme
     assert "| `storage` | `0x620000` | 8.875 MiB |" in runtime_readme
@@ -2152,7 +2155,9 @@ def test_p4_asset_transfer_prepares_spiffs_and_raw_slot_without_rereads():
     assert "partition->address + offset + erased" in raw
     assert "PET_P4_RAW_ERASE_SLICE_BYTES" not in raw
     assert "vTaskDelay(pdMS_TO_TICKS(2))" in raw
-    assert "esp_partition_write(partition, g_transfer.cursor" in raw
+    # GY430 routes raw writes to the TF card; every flash board keeps esp_partition_write.
+    assert "raw_write(partition, g_transfer.cursor" in raw
+    assert "#define raw_write esp_partition_write" in raw
     assert "g_transfer.next_chunk_index" in raw
     assert "g_transfer.last_chunk_checksum" in raw
     assert "raw appearance duplicate chunk does not match" in raw

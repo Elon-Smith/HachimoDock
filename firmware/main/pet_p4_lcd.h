@@ -36,6 +36,10 @@ bool pet_p4_lcd_no_touch_profile(void);
 unsigned pet_p4_lcd_nv3049_max_refresh_gap(void);
 esp_err_t pet_p4_lcd_save_profile(pet_lcd_profile_t profile);
 #endif
+#if PET_P4_GY430
+/* DPI refresh_done count since boot; two samples give the measured frame rate. */
+uint32_t pet_p4_lcd_refresh_count(void);
+#endif
 esp_err_t pet_p4_lcd_prepare_boot(void);
 esp_err_t pet_p4_lcd_init(void);
 esp_err_t pet_p4_lcd_reveal(void);

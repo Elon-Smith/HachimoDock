@@ -267,6 +267,10 @@ void pet_p4_raw_assets_media_changed(void) {
   for (int slot = 0; slot < PET_P4_RAW_SLOT_COUNT; ++slot) invalidate_cache_locked(slot);
   portEXIT_CRITICAL(&g_raw_cache_mux);
 }
+
+unsigned pet_p4_raw_assets_staged_files(void) {
+  return g_transfer.prepared ? g_transfer.entry_count : 0U;
+}
 #endif
 
 static void end_cache_mutation(int slot) {

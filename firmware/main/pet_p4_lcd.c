@@ -257,6 +257,13 @@ esp_err_t pet_p4_lcd_prepare_boot(void) {
   return g_backlight_status;
 }
 
+#if PET_P4_GY430
+static _Atomic uint32_t g_lcd_refreshes;
+uint32_t pet_p4_lcd_refresh_count(void) {
+  return atomic_load_explicit(&g_lcd_refreshes, memory_order_relaxed);
+}
+#endif
+
 static bool IRAM_ATTR lcd_refresh_done_callback(
   esp_lcd_panel_handle_t panel,
   esp_lcd_dpi_panel_event_data_t *edata,
@@ -264,6 +271,9 @@ static bool IRAM_ATTR lcd_refresh_done_callback(
 ) {
   (void) panel;
   (void) edata;
+#if PET_P4_GY430
+  atomic_fetch_add_explicit(&g_lcd_refreshes, 1, memory_order_relaxed);
+#endif
   SemaphoreHandle_t sem = (SemaphoreHandle_t) user_ctx;
   BaseType_t task_awake = pdFALSE;
   if (sem) {

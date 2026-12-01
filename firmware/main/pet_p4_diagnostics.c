@@ -12,6 +12,9 @@
 #include "pet_p4_widget_data.h"
 #include "pet_p4_lcd.h"
 #include "pet_p4_device_wifi.h"
+#if PET_P4_GY430
+#include "gy430_card.h"
+#endif
 #include "bsp/display.h"
 
 #include <stdio.h>
@@ -305,6 +308,10 @@ static void add_lcd_scanout(cJSON *runtime) {
   const pet_lcd_underrun_t event = pet_p4_lcd_underrun();
   cJSON_AddNumberToObject(value, "underruns", event.count);
   cJSON_AddNumberToObject(value, "tickHz", configTICK_RATE_HZ);
+#if PET_P4_GY430
+  /* Sample twice with uptimeMs to measure the real ST7102 frame rate. */
+  cJSON_AddNumberToObject(value, "refreshes", pet_p4_lcd_refresh_count());
+#endif
   if (event.count) {
     cJSON_AddNumberToObject(value, "lastTick", event.last_tick);
     cJSON_AddNumberToObject(value, "lastPhase", event.last_phase);
@@ -784,6 +791,24 @@ static char *prepare_status(
     cJSON_AddNumberToObject(touch, "consecutiveErrors", touch_health.consecutive_errors);
     cJSON_AddNumberToObject(touch, "testScore", state ? state->touch_test.score : 0);
   }
+#if PET_P4_GY430
+  gy430_card_stats_t card;
+  gy430_card_stats(&card);
+  cJSON *card_json = cJSON_AddObjectToObject(runtime, "gy430Card");
+  if (card_json) {
+    cJSON_AddBoolToObject(card_json, "mounted", card.mounted);
+    cJSON_AddBoolToObject(card_json, "default16", card.default16);
+    cJSON_AddBoolToObject(card_json, "customVerified", card.custom_verified);
+    cJSON_AddStringToObject(card_json, "mountError", esp_err_to_name(card.mount_error));
+    cJSON_AddNumberToObject(card_json, "verifyMs", card.verify_ms);
+    cJSON_AddNumberToObject(card_json, "reads", card.reads);
+    cJSON_AddNumberToObject(card_json, "readFailures", card.read_failures);
+    cJSON_AddNumberToObject(card_json, "readBytes", (double)card.read_bytes);
+    cJSON_AddNumberToObject(card_json, "readUsTotal", (double)card.read_us_total);
+    cJSON_AddNumberToObject(card_json, "readUsMax", card.read_us_max);
+    cJSON_AddNumberToObject(card_json, "recoverCount", card.recoveries);
+  }
+#endif
   cJSON_AddStringToObject(runtime, "screenPage", state ? state->screen_page : "");
   cJSON_AddStringToObject(runtime, "agentState", state ? state->current_state : "");
   unsigned int retained_session_count = 0;

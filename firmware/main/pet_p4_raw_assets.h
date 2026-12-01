@@ -20,6 +20,8 @@ extern "C" {
 
 #if PET_P4_GY430
 void pet_p4_raw_assets_media_changed(void);
+/* Files finished in the current prepared transfer, before the header commit. */
+unsigned pet_p4_raw_assets_staged_files(void);
 #endif
 bool pet_p4_raw_assets_available(void);
 unsigned long long pet_p4_raw_assets_capacity_bytes(void);

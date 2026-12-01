@@ -2487,9 +2487,14 @@ void app_main(void) {
 #endif
     xSemaphoreTake(g_state_mutex, portMAX_DELAY);
 #if PET_P4_GY430
-    if (!g_state.asset_transfer_active && gy430_card_recover_pending()) {
-      pet_p4_raw_assets_media_changed();
-      pet_p4_load_asset_manifest(&g_state);
+    if (!g_state.asset_transfer_active && gy430_card_recover_requested()) {
+      /* Retire in-flight clip reads first: once the flags clear, slot 0 reads
+       * internal flash, where a card offset names different bytes. */
+      pet_p4_renderer_cancel_asset_preparation();
+      if (gy430_card_recover_pending()) {
+        pet_p4_raw_assets_media_changed();
+        pet_p4_load_asset_manifest(&g_state);
+      }
     }
 #endif
     pet_p4_font_delivery_expire();
