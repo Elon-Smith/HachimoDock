@@ -144,7 +144,7 @@ def package(a):
         shutil.copy2(GUIDE, flash / GUIDE.name)
         source = flash / "source"
         source.mkdir()
-        for script in ("gy430_flash.py", "p4_image_compat.py"):
+        for script in ("gy430_flash.py", "ydp430_flash.py", "p4_image_compat.py"):
             shutil.copy2(PROJECT / "tools" / script, source / script)
         from importlib.metadata import distribution
 

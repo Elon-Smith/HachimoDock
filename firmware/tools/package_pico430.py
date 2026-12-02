@@ -105,7 +105,7 @@ def main():
         (root / name).write_text('@echo off\nchcp 65001 >nul\ncd /d "%~dp0"\n"%~dp0PICO430-Flash.exe" '+flag+'\npause\n', encoding="utf-8", newline="\r\n")
     source = root / "source"
     source.mkdir(exist_ok=True)
-    for name in ("pico430_flash.py", "p4_image_compat.py", "package_pico430.py"):
+    for name in ("pico430_flash.py", "ydp430_flash.py", "p4_image_compat.py", "package_pico430.py"):
         shutil.copy2(PROJECT / "tools" / name, source / name)
     for name in ("esptool", "pyinstaller"):
         dist = distribution(name)
