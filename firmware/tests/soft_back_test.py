@@ -298,6 +298,11 @@ int main(void) {
   assert(denies == 1 && allows == 0 && cues_expired == 1 && !strcmp(s.screen_page, "components"));
   /* The key never consults the persisted bindings, which the GY board never loads. */
   assert(bindings_read == 0 && stops == 1);
+#if !PET_P4_SYSTEM_WIFI
+  /* A board built without the settings page never routes Back into it. */
+  settings = true; go(&s, "components");
+  assert(settings_backs == 0 && !strcmp(s.screen_page, "main"));
+#endif
   return 0;
 }
 """
