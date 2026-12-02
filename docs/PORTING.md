@@ -1,0 +1,84 @@
+# 适配结构与上游同步
+
+本仓库是 [HachimoDock](https://github.com/ai-maker-lab/HachimoDock) 的硬件适配分支，给两块接 YDP430BT009-V1 屏幕的 ESP32-P4 板子用。这份文档说明适配代码放在哪里、怎么跟原程序保持关系、怎么加一块新板。
+
+## 仓库与分支
+
+| 名称 | 作用 |
+| --- | --- |
+| 远端 `upstream` | 原程序，只读。push 地址已禁用，不向它推送 |
+| `main` | 主程序。只前进到在实机上验证过的提交 |
+| `dev` | 开发分支。改动先落在这里，实机通过后并入 `main` |
+| 标签 `v0.1.265` | 适配所基于的上游版本，固件 R313 |
+| 标签 `pico430-verified-20261202` | Pico 首次实机通过的提交 |
+| 标签 `archive/*` | 整理前的旧分支位置，只作留档 |
+
+查看适配相对原程序改了什么：
+
+```powershell
+git diff --stat v0.1.265 dev
+```
+
+## 三层开关
+
+适配代码按“改的是谁的特性”分三层，各用一个编译开关。
+
+| 开关 | 含义 | 在哪里定义 |
+| --- | --- | --- |
+| `PET_P4_PANEL_YDP430` | 用的是这块屏：480×800 竖屏横放、供应商初始化序列、黑边触控 | `firmware/CMakeLists.txt` 由板型推导，不手写 |
+| `PET_P4_GY430`、`PET_P4_PICO430` | 板子自身的差异：Flash 容量、分区、TF 卡、无线、设置页 | `firmware/boards/ydp430.ini` 的 `custom_p4_*` 选项 |
+| `PET_P4_SOFT_BACK` | 没有实体按键时的触屏返回键，临时功能 | `firmware/boards/ydp430.ini` 的 `[ydp430]` 段 |
+
+写代码时的判断标准：换一块板但还用这块屏，这段代码要不要保留。要保留就用 `PET_P4_PANEL_YDP430`，否则用板型开关。`bsp/display.h` 里有一条编译期检查，板型开关打开而面板开关没有推导出来时构建会直接报错。
+
+## 文件位置
+
+只属于适配、原程序里没有的文件：
+
+| 文件 | 内容 |
+| --- | --- |
+| `firmware/boards/ydp430.ini` | 四个构建目标 |
+| `firmware/boards/esp32-p4-gy-16mb.json`、`firmware/partitions.gy16.csv`、`firmware/config/gy430.defaults` | GY 的 16 MB 板型、分区和 SDK 配置 |
+| `firmware/components/esp32_p4_wifi6_touch_lcd_4_3/include/bsp/ydp430_geometry.h` | 面板尺寸、画布映射、黑边触控规则 |
+| `firmware/components/esp32_p4_wifi6_touch_lcd_4_3/priv_include/st7102_ydp430_init.h` | 供应商显示初始化序列 |
+| `firmware/main/pet_p4_soft_back.h` | 触屏返回键 |
+| `firmware/main/gy430_card.*` | GY 的 TF 卡资源 |
+| `firmware/tools/ydp430_flash.py` | 首次完整烧录的实现，`gy430_flash.py` 和 `pico430_flash.py` 是只绑定板型的入口 |
+| `firmware/tools/package_gy430.py`、`package_pico430.py`、`build_gy430_card.py` | 打包。两块板交付内容不同，各自一份 |
+| `firmware/tests/gy430_port_test.py`、`pico430_port_test.py`、`soft_back_test.py` | 主机测试 |
+| `docs/hardware/` | 两块板的说明、返回键说明、GY 接线图 |
+
+原程序的文件里只留开关包住的小段改动。`firmware/platformio.ini` 只多一行 `extra_configs`，`st7102.c` 只多一处 `#include`。改原程序文件时保持这个原则：新增的内容放进上面这些自有文件，原文件里只留调用点。
+
+## 加一块用同一块屏的新板
+
+1. 在 `firmware/boards/ydp430.ini` 里加目标，设一个新的 `custom_p4_<板名> = 1`，`build_flags` 引用 `${ydp430.build_flags}`。
+2. 在 `firmware/scripts/platformio_add_p4_toolchain.py` 里把这个选项传成环境变量，在 `firmware/CMakeLists.txt` 里定义板型开关，并把它加进推导 `PET_P4_PANEL_YDP430` 的那一行条件。
+3. 显示、触控、返回键不用再改。只处理这块板自己的差异。
+4. 在 `firmware/tools/ydp430_flash.py` 里加一个 `Board`，再加一个三行的入口脚本。
+
+## 跟进原程序的新版本
+
+原程序把每次发布整理成快照再放回主线，直接 `git merge upstream/main` 会在二十多个文件上冲突。第一次同步按下面做，之后就是普通合并。
+
+1. `git fetch upstream`，在 `dev` 上操作。
+2. 用一次合并提交把 `upstream/main` 并进来，冲突按“原程序的改动全收，适配的小段重新套上”处理。自有文件不会冲突。
+3. 把 `firmware/boards/ydp430.ini` 里的版本号改到新的固件版本。
+4. 重新生成四个依赖锁文件，构建四个目标，复核 GY 的 3.5 MiB 应用槽余量。
+5. 跑主机测试，Pico 实机复验通过后 `main` 再前进。
+
+需要逐项看的地方：显示与触控驱动、设备协议、分区与 OTA、依赖锁、桌面端的板型识别。
+
+## 构建与测试
+
+四个目标是 `esp32_p4_gy430_v1`、`esp32_p4_gy430_v3`、`esp32_p4_pico430_v1`、`esp32_p4_pico430_v3`。v1 对应芯片修订 1.x，v3 对应 3.x，两者用不同的 ESP-IDF，要放在各自的 PlatformIO 目录里构建，细节见 [PICO430.md](hardware/PICO430.md) 和 [GY430.md](hardware/GY430.md) 的复现一节。
+
+固件标识里带提交号，工作树有未提交改动时会带 `-dirty`。要发布或烧录的镜像应当在干净的提交上构建。
+
+主机测试：
+
+```powershell
+python -m pytest firmware/tests/soft_back_test.py firmware/tests/gy430_port_test.py firmware/tests/pico430_port_test.py firmware/tests/p4_input_logic_test.py -q
+```
+
+测试用 `cc` 编译真实的固件源码。很多用例带 `-fsanitize=address,undefined`，Windows 上要用 MSYS2 的 clang64（`C:\msys64\clang64\bin` 放进 PATH）。MinGW 的 GCC 没有这两个运行库，会让上千个用例在链接阶段失败，那不是代码问题。
