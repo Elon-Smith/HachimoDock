@@ -11,6 +11,7 @@
 | `dev` | 开发分支。改动先落在这里，实机通过后并入 `main` |
 | 标签 `v0.1.265` | 适配所基于的上游版本，固件 R313 |
 | 标签 `pico430-verified-20261202` | Pico 首次实机通过的提交 |
+| 标签 `pico430-verified-softback-20261202` | Pico 上验证过返回键的固件所对应的提交 |
 | 标签 `archive/*` | 整理前的旧分支位置，只作留档 |
 
 查看适配相对原程序改了什么：
@@ -44,8 +45,10 @@ git diff --stat v0.1.265 dev
 | `firmware/main/pet_p4_soft_back.h` | 触屏返回键 |
 | `firmware/main/gy430_card.*` | GY 的 TF 卡资源 |
 | `firmware/tools/ydp430_flash.py` | 首次完整烧录的实现，`gy430_flash.py` 和 `pico430_flash.py` 是只绑定板型的入口 |
+| `firmware/tools/ydp430_usb_update.py` | 已烧录过的板子通过 USB 换应用镜像，包住原程序的 `preserving_ota.py` |
+| `firmware/tools/ydp430_watch.py` | 实机验证时只读地记录页面、输入事件和健康计数 |
 | `firmware/tools/package_gy430.py`、`package_pico430.py`、`build_gy430_card.py` | 打包。两块板交付内容不同，各自一份 |
-| `firmware/tests/gy430_port_test.py`、`pico430_port_test.py`、`soft_back_test.py` | 主机测试 |
+| `firmware/tests/gy430_port_test.py`、`pico430_port_test.py`、`soft_back_test.py`、`ydp430_usb_tools_test.py` | 主机测试 |
 | `docs/hardware/` | 两块板的说明、返回键说明、GY 接线图 |
 
 原程序的文件里只留开关包住的小段改动。`firmware/platformio.ini` 只多一行 `extra_configs`，`st7102.c` 只多一处 `#include`。改原程序文件时保持这个原则：新增的内容放进上面这些自有文件，原文件里只留调用点。
@@ -91,7 +94,7 @@ git diff --stat v0.1.265 dev
 主机测试：
 
 ```powershell
-python -m pytest firmware/tests/soft_back_test.py firmware/tests/gy430_port_test.py firmware/tests/pico430_port_test.py firmware/tests/p4_input_logic_test.py -q
+python -m pytest firmware/tests/soft_back_test.py firmware/tests/gy430_port_test.py firmware/tests/pico430_port_test.py firmware/tests/p4_input_logic_test.py firmware/tests/ydp430_usb_tools_test.py -q
 ```
 
 测试用 `cc` 编译真实的固件源码。很多用例带 `-fsanitize=address,undefined`，Windows 上要用 MSYS2 的 clang64（`C:\msys64\clang64\bin` 放进 PATH）。MinGW 的 GCC 没有这两个运行库，会让上千个用例在链接阶段失败，那不是代码问题。

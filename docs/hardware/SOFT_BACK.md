@@ -57,3 +57,5 @@ python -m pytest firmware/tests/soft_back_test.py -q
 ```
 
 测试需要 PATH 中有 `cc`。覆盖命中区与图标位置、上表每一种页面的返回结果，以及上面列出的每一种不触发情况。
+
+实机验证时用 `firmware/tools/ydp430_watch.py` 记录页面变化和设备上报的返回事件。Pico 上的验证结果见 [PICO430.md](PICO430.md#实机状态)，GY 尚未带屏验证。
