@@ -112,7 +112,7 @@ typedef enum {
   PET_P4_INPUT_CONTROL_ENCODER_PRESS,
   PET_P4_INPUT_CONTROL_ENCODER,
   PET_P4_INPUT_CONTROL_JOYSTICK,
-#if (PET_P4_GY430 || PET_P4_PICO430) && PET_P4_SOFT_BACK
+#if PET_P4_PANEL_YDP430 && PET_P4_SOFT_BACK
   PET_P4_INPUT_CONTROL_SCREEN_BACK,
 #endif
 } pet_p4_input_control_t;
@@ -793,7 +793,7 @@ static const char *control_name(pet_p4_input_control_t control) {
     case PET_P4_INPUT_CONTROL_ENCODER_PRESS: return "encoder.press";
     case PET_P4_INPUT_CONTROL_ENCODER: return "encoder";
     case PET_P4_INPUT_CONTROL_JOYSTICK: return "joystick";
-#if (PET_P4_GY430 || PET_P4_PICO430) && PET_P4_SOFT_BACK
+#if PET_P4_PANEL_YDP430 && PET_P4_SOFT_BACK
     case PET_P4_INPUT_CONTROL_SCREEN_BACK: return "screen.back";
 #endif
     default: return "unknown";
@@ -1710,7 +1710,7 @@ static void dispatch_binding_event(
   );
 }
 
-#if (PET_P4_GY430 || PET_P4_PICO430) && PET_P4_SOFT_BACK
+#if PET_P4_PANEL_YDP430 && PET_P4_SOFT_BACK
 /* On-screen Back for YDP430 boards that have no key daughterboard. It follows
  * the factory page_back behaviour page by page, but never reads the persisted
  * bindings: the GY input runtime is not started, and remapping SW3 on a Pico

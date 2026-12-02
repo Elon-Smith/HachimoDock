@@ -6,7 +6,7 @@
  */
 
 #include "pet_p4_lcd.h"
-#if PET_P4_GY430 || PET_P4_PICO430
+#if PET_P4_PANEL_YDP430
 #include "esp_cache.h"
 #endif
 #if PET_P4_RENDER_LCD_SPLIT_PROBE
@@ -250,7 +250,7 @@ static esp_err_t force_lcd_backlight_gpio(int level) {
 
 esp_err_t pet_p4_lcd_prepare_boot(void) {
   g_backlight_revealed = false;
-#if PET_P4_GY430 || PET_P4_PICO430
+#if PET_P4_PANEL_YDP430
   g_backlight_status = ESP_OK;
 #else
   g_backlight_status = force_lcd_backlight_gpio(1 - LCD_BACKLIGHT_FORCE_LEVEL);
@@ -258,7 +258,7 @@ esp_err_t pet_p4_lcd_prepare_boot(void) {
   return g_backlight_status;
 }
 
-#if PET_P4_GY430 || PET_P4_PICO430
+#if PET_P4_PANEL_YDP430
 static _Atomic uint32_t g_lcd_refreshes;
 uint32_t pet_p4_lcd_refresh_count(void) {
   return atomic_load_explicit(&g_lcd_refreshes, memory_order_relaxed);
@@ -272,7 +272,7 @@ static bool IRAM_ATTR lcd_refresh_done_callback(
 ) {
   (void) panel;
   (void) edata;
-#if PET_P4_GY430 || PET_P4_PICO430
+#if PET_P4_PANEL_YDP430
   atomic_fetch_add_explicit(&g_lcd_refreshes, 1, memory_order_relaxed);
 #endif
   SemaphoreHandle_t sem = (SemaphoreHandle_t) user_ctx;
@@ -304,7 +304,7 @@ esp_err_t pet_p4_lcd_init(void) {
   if (g_panel_handle) return ESP_OK;
 
   bsp_display_config_t config = {0};
-#if PET_P4_GY430 || PET_P4_PICO430
+#if PET_P4_PANEL_YDP430
   config.st7102 = true;
 #if PET_P4_PICO430
   atomic_store(&g_selection, "pico430-board");
@@ -344,11 +344,11 @@ esp_err_t pet_p4_lcd_init(void) {
   }
 #endif
   ESP_RETURN_ON_ERROR(bsp_display_new(&config, &g_panel_handle, &g_lcd_io), TAG, "initialize display");
-#if PET_P4_GY430 || PET_P4_PICO430
+#if PET_P4_PANEL_YDP430
   void *scanout = NULL;
   ESP_RETURN_ON_ERROR(esp_lcd_dpi_panel_get_frame_buffer(g_panel_handle, 1, &scanout),
                       TAG, "get GY scanout");
-  const size_t bytes = GY430_PANEL_WIDTH * GY430_PANEL_HEIGHT * sizeof(uint16_t);
+  const size_t bytes = YDP430_PANEL_WIDTH * YDP430_PANEL_HEIGHT * sizeof(uint16_t);
   memset(scanout, 0, bytes);
 #if PET_SOFT_BACK_ENABLED
   // Canvas frames only rewrite panel rows 80..719, so one draw lasts until reboot.
@@ -423,7 +423,7 @@ esp_err_t pet_p4_lcd_init(void) {
   // Component/storage migration may run for several seconds after an OTA.
   // Keep the panel hidden until the renderer has committed the first complete
   // frame so the controller's blue reset surface is never shown to the user.
-#if PET_P4_GY430 || PET_P4_PICO430
+#if PET_P4_PANEL_YDP430
   g_backlight_status = ESP_OK;
 #else
   g_backlight_status = bsp_display_backlight_off();
@@ -472,7 +472,7 @@ bool pet_p4_lcd_save_brightness(int value) {
 esp_err_t pet_p4_lcd_reveal(void) {
   if (!g_panel_handle) return ESP_ERR_INVALID_STATE;
   if (g_backlight_revealed) return g_backlight_status;
-#if PET_P4_GY430 || PET_P4_PICO430
+#if PET_P4_PANEL_YDP430
   // The unconnected J2 LCD_BL is pulled high by the adapter.
   g_backlight_revealed = true;
   return g_backlight_status = ESP_OK;
@@ -555,9 +555,9 @@ static esp_err_t lcd_draw_core(int x,int y,int width,int height,const uint16_t *
   } else
 #endif
   {
-#if PET_P4_GY430 || PET_P4_PICO430
+#if PET_P4_PANEL_YDP430
     // All callers submit a rotated 480x640 content rectangle, including partial redraws.
-    y += GY430_MARGIN;
+    y += YDP430_MARGIN;
 #endif
     draw_err = esp_lcd_panel_draw_bitmap(g_panel_handle, x, y, x + width, y + height, pixels);
   }

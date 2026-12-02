@@ -8,6 +8,7 @@ Position: pytest wrapper for the temporary touch Back key of the GY430/Pico430 b
 Sync: update with pet_p4_soft_back.h, touch_task and pet_p4_input_system_back.
 """
 
+import configparser
 import os
 from pathlib import Path
 import subprocess
@@ -19,7 +20,8 @@ INCLUDES = [
     "-I", str(ROOT / "main"),
     "-I", str(ROOT / "components/esp32_p4_wifi6_touch_lcd_4_3/include"),
 ]
-BOARDS = ["-DPET_P4_GY430=1", "-DPET_P4_PICO430=1"]
+# firmware/CMakeLists.txt derives this for every board that carries the panel.
+PANEL = "-DPET_P4_PANEL_YDP430=1"
 
 
 def build(tmp, name, program, flags=(), sources=()):
@@ -34,8 +36,7 @@ def build(tmp, name, program, flags=(), sources=()):
     return exe
 
 
-@pytest.mark.parametrize("board", BOARDS)
-def test_key_geometry_and_icon_stay_inside_the_left_bar(tmp_path, board):
+def test_key_geometry_and_icon_stay_inside_the_left_bar(tmp_path):
     exe = build(tmp_path, "geometry", r"""
 #include "pet_p4_soft_back.h"
 #include <assert.h>
@@ -44,27 +45,27 @@ int main(void) {
     assert(PET_SOFT_BACK_ENABLED);
     /* The zone is at least a 48x48 target and never overlaps the canvas. */
     int width = 0, height = 0, ux, uy;
-    for (int y = -2; y < GY430_PANEL_HEIGHT + 2; ++y) {
+    for (int y = -2; y < YDP430_PANEL_HEIGHT + 2; ++y) {
         int row = 0;
-        for (int x = -2; x < GY430_PANEL_WIDTH + 2; ++x) {
+        for (int x = -2; x < YDP430_PANEL_WIDTH + 2; ++x) {
             if (!pet_soft_back_hit(x, y)) continue;
-            assert(x >= 0 && x < GY430_PANEL_WIDTH && y >= 0 && y < GY430_MARGIN);
-            assert(!gy430_touch_to_canvas(x, y, &ux, &uy));
+            assert(x >= 0 && x < YDP430_PANEL_WIDTH && y >= 0 && y < YDP430_MARGIN);
+            assert(!ydp430_touch_to_canvas(x, y, &ux, &uy));
             ++row;
         }
         if (row) { ++width; height = row; }
     }
-    assert(width == GY430_MARGIN && height == PET_SOFT_BACK_ZONE_HEIGHT && height >= 48);
+    assert(width == YDP430_MARGIN && height == PET_SOFT_BACK_ZONE_HEIGHT && height >= 48);
     /* It sits at the landscape top: panel x = 479 is the top edge. */
-    assert(pet_soft_back_hit(GY430_PANEL_WIDTH - 1, 0) && !pet_soft_back_hit(0, 0));
-    assert(!pet_soft_back_hit(GY430_PANEL_WIDTH - 1, GY430_PANEL_HEIGHT - 1));
+    assert(pet_soft_back_hit(YDP430_PANEL_WIDTH - 1, 0) && !pet_soft_back_hit(0, 0));
+    assert(!pet_soft_back_hit(YDP430_PANEL_WIDTH - 1, YDP430_PANEL_HEIGHT - 1));
 
-    uint16_t *fb = calloc(GY430_PANEL_WIDTH * GY430_PANEL_HEIGHT, sizeof(*fb));
+    uint16_t *fb = calloc(YDP430_PANEL_WIDTH * YDP430_PANEL_HEIGHT, sizeof(*fb));
     assert(fb);
     pet_soft_back_draw(fb);
     int lit = 0, white = 0, tip_y = -1, tip_x_sum = 0, tip_n = 0;
-    for (int y = 0; y < GY430_PANEL_HEIGHT; ++y) for (int x = 0; x < GY430_PANEL_WIDTH; ++x) {
-        const uint16_t px = fb[y * GY430_PANEL_WIDTH + x];
+    for (int y = 0; y < YDP430_PANEL_HEIGHT; ++y) for (int x = 0; x < YDP430_PANEL_WIDTH; ++x) {
+        const uint16_t px = fb[y * YDP430_PANEL_WIDTH + x];
         if (!px) continue;
         assert(pet_soft_back_hit(x, y));
         ++lit;
@@ -80,13 +81,13 @@ int main(void) {
     assert(tip_n == 1 && abs(tip_x_sum - icon_mid_x) <= 1);
     /* Both arms run to the right of the tip. */
     int right_of_tip = 0;
-    for (int x = 0; x < GY430_PANEL_WIDTH; ++x)
-        right_of_tip += fb[(tip_y + 20) * GY430_PANEL_WIDTH + x] == 0xFFFF;
+    for (int x = 0; x < YDP430_PANEL_WIDTH; ++x)
+        right_of_tip += fb[(tip_y + 20) * YDP430_PANEL_WIDTH + x] == 0xFFFF;
     assert(right_of_tip >= 2);
     free(fb);
     return 0;
 }
-""", [board, "-DPET_P4_SOFT_BACK=1"])
+""", [PANEL, "-DPET_P4_SOFT_BACK=1"])
     subprocess.run([str(exe)], check=True)
 
 
@@ -94,7 +95,7 @@ def test_key_is_compiled_out_without_the_flag(tmp_path):
     exe = build(tmp_path, "disabled", r"""
 #include "pet_p4_soft_back.h"
 int main(void) { return PET_SOFT_BACK_ENABLED; }
-""", ["-DPET_P4_PICO430=1"])
+""", [PANEL])
     subprocess.run([str(exe)], check=True)
     exe = build(tmp_path, "other_board", r"""
 #include "pet_p4_soft_back.h"
@@ -103,8 +104,7 @@ int main(void) { return PET_SOFT_BACK_ENABLED; }
     subprocess.run([str(exe)], check=True)
 
 
-@pytest.mark.parametrize("board", BOARDS)
-def test_taps_fire_once_and_never_leak_into_the_canvas(tmp_path, board):
+def test_taps_fire_once_and_never_leak_into_the_canvas(tmp_path):
     """Mirror one touch_task poll: stale handling, Back key, side-bar filter, decoders."""
     exe = build(tmp_path, "strokes", r"""
 #include "pet_p4_soft_back.h"
@@ -138,7 +138,7 @@ static void poll(frame_t f) {
     if (pressed) {
         ambiguous = pointer.down && track != f.slot;
         track = f.slot; last_contact = now;
-        if (!gy430_touch_follow(&blocked, pointer.down, f.x, f.y, &ux, &uy)) {
+        if (!ydp430_touch_follow(&blocked, pointer.down, f.x, f.y, &ux, &uy)) {
             pressed = false; ambiguous = true;
         }
     }
@@ -209,7 +209,7 @@ int main(void) {
     assert(o.backs == 1 && o.downs == 1 && o.gestures == 1);
     return 0;
 }
-""", [board, "-DPET_P4_SOFT_BACK=1"], ["pet_p4_touch_core.c"])
+""", [PANEL, "-DPET_P4_SOFT_BACK=1"], ["pet_p4_touch_core.c"])
     subprocess.run([str(exe)], check=True)
 
 
@@ -309,8 +309,8 @@ int main(void) {
 
 
 @pytest.mark.parametrize("flags", [
-    ["-DPET_P4_PICO430=1", "-DPET_P4_EVENTS=1"],
-    ["-DPET_P4_GY430=1", "-DPET_P4_EVENTS=1", "-DPET_P4_SYSTEM_WIFI=1"],
+    [PANEL, "-DPET_P4_PICO430=1", "-DPET_P4_EVENTS=1"],
+    [PANEL, "-DPET_P4_GY430=1", "-DPET_P4_EVENTS=1", "-DPET_P4_SYSTEM_WIFI=1"],
 ])
 def test_back_follows_the_page_without_key_bindings(tmp_path, flags):
     """Run the production pet_p4_input_system_back and page_back transition with host fakes."""
@@ -333,15 +333,16 @@ def test_key_is_wired_before_the_side_bar_filter_and_enabled_for_all_four_target
     touch = (ROOT / "main/pet_p4_touch.c").read_text(encoding="utf-8")
     task = touch[touch.index("static void touch_task(void *arg) {"):touch.index("static esp_err_t identify_register_touch")]
     update = task.index("pet_soft_back_update(&back_key, pressed, contact_ambiguous,")
-    assert update < task.index("gy430_touch_follow(&border_blocked, pointer.down, x, y, &ui_x, &ui_y)")
+    assert update < task.index("ydp430_touch_follow(&border_blocked, pointer.down, x, y, &ui_x, &ui_y)")
     assert task.index("pet_soft_back_cancel(&back_key);") < task.index("if (!contact_ambiguous) {")
     process = touch[touch.index("void pet_p4_touch_process("):]
     assert process.index("pet_p4_input_system_back(state, send_line, ctx, sample.back_ts_ms);") < process.index("bool test = state")
     lcd = (ROOT / "main/pet_p4_lcd.c").read_text(encoding="utf-8")
     clear = lcd.index("memset(scanout, 0, bytes);")
     assert clear < lcd.index("pet_soft_back_draw(scanout);", clear) < lcd.index("esp_cache_msync(scanout, bytes", clear)
-    ini = (ROOT / "platformio.ini").read_text(encoding="utf-8")
+    assert "extra_configs = boards/ydp430.ini" in (ROOT / "platformio.ini").read_text(encoding="utf-8")
+    ini = configparser.ConfigParser(interpolation=None)
+    ini.read(ROOT / "boards/ydp430.ini", encoding="utf-8")
+    assert "-DPET_P4_SOFT_BACK=1" in ini["ydp430"]["build_flags"]
     for env in ("gy430_v1", "gy430_v3", "pico430_v1", "pico430_v3"):
-        section = ini[ini.index(f"[env:esp32_p4_{env}]"):]
-        section = section[:section.index("[env:", 1)] if "[env:" in section[1:] else section
-        assert "-DPET_P4_SOFT_BACK=1" in section
+        assert "${ydp430.build_flags}" in ini[f"env:esp32_p4_{env}"]["build_flags"]

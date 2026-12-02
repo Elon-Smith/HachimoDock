@@ -12,9 +12,9 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#include "bsp/gy430_geometry.h"
+#include "bsp/ydp430_geometry.h"
 
-#if (PET_P4_GY430 || PET_P4_PICO430) && PET_P4_SOFT_BACK
+#if PET_P4_PANEL_YDP430 && PET_P4_SOFT_BACK
 #define PET_SOFT_BACK_ENABLED 1
 #else
 #define PET_SOFT_BACK_ENABLED 0
@@ -25,17 +25,17 @@
  * canvas covers panel y 80..719, so panel y 0..79 is the left side bar. */
 enum {
   PET_SOFT_BACK_ZONE_HEIGHT = 120, /* landscape pixels from the top of the bar */
-  PET_SOFT_BACK_ZONE_X0 = GY430_PANEL_WIDTH - PET_SOFT_BACK_ZONE_HEIGHT,
+  PET_SOFT_BACK_ZONE_X0 = YDP430_PANEL_WIDTH - PET_SOFT_BACK_ZONE_HEIGHT,
   PET_SOFT_BACK_ICON = 56,
   PET_SOFT_BACK_ICON_TOP = 16, /* landscape gap above the icon */
-  PET_SOFT_BACK_ICON_Y0 = (GY430_MARGIN - PET_SOFT_BACK_ICON) / 2,
-  PET_SOFT_BACK_ICON_X1 = GY430_PANEL_WIDTH - PET_SOFT_BACK_ICON_TOP, /* exclusive */
+  PET_SOFT_BACK_ICON_Y0 = (YDP430_MARGIN - PET_SOFT_BACK_ICON) / 2,
+  PET_SOFT_BACK_ICON_X1 = YDP430_PANEL_WIDTH - PET_SOFT_BACK_ICON_TOP, /* exclusive */
   PET_SOFT_BACK_MAX_TAP_MS = 1000,
   PET_SOFT_BACK_MAX_AGE_MS = 500,
 };
 
 static inline bool pet_soft_back_hit(int x, int y) {
-  return x >= PET_SOFT_BACK_ZONE_X0 && x < GY430_PANEL_WIDTH && y >= 0 && y < GY430_MARGIN;
+  return x >= PET_SOFT_BACK_ZONE_X0 && x < YDP430_PANEL_WIDTH && y >= 0 && y < YDP430_MARGIN;
 }
 
 typedef enum { PET_SOFT_BACK_IDLE, PET_SOFT_BACK_ARMED, PET_SOFT_BACK_SPENT } pet_soft_back_phase_t;
@@ -108,7 +108,7 @@ static inline void pet_soft_back_draw(uint16_t *scanout) {
     for (int u = 0; u < PET_SOFT_BACK_ICON; ++u) {
       const int x = PET_SOFT_BACK_ICON_X1 - 1 - v;
       const int y = PET_SOFT_BACK_ICON_Y0 + u;
-      scanout[y * GY430_PANEL_WIDTH + x] = pet_soft_back_icon_px(u, v);
+      scanout[y * YDP430_PANEL_WIDTH + x] = pet_soft_back_icon_px(u, v);
     }
   }
 }

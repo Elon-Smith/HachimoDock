@@ -737,7 +737,7 @@ esp_err_t bsp_display_new_with_handles(const bsp_display_config_t *config, bsp_l
     const bool st7102 = config && config->st7102;
     if (st7102 && config->nv3049) return ESP_ERR_INVALID_ARG;
 
-#if !(PET_P4_GY430 || PET_P4_PICO430)
+#if !PET_P4_PANEL_YDP430
     ESP_RETURN_ON_ERROR(bsp_display_brightness_init(), TAG, "Brightness init failed");
 #endif
     ESP_RETURN_ON_ERROR(bsp_enable_dsi_phy_power(), TAG, "DSI PHY power failed");
@@ -809,8 +809,8 @@ esp_err_t bsp_display_new_with_handles(const bsp_display_config_t *config, bsp_l
         dpi_config.video_timing.hsync_back_porch = 40;
         dpi_config.video_timing.hsync_pulse_width = 2;
         dpi_config.video_timing.hsync_front_porch = 40;
-#if PET_P4_GY430 || PET_P4_PICO430
-        dpi_config.video_timing.v_size = GY430_PANEL_HEIGHT;
+#if PET_P4_PANEL_YDP430
+        dpi_config.video_timing.v_size = YDP430_PANEL_HEIGHT;
         dpi_config.video_timing.vsync_back_porch = 10;
         dpi_config.video_timing.vsync_pulse_width = 2;
         dpi_config.video_timing.vsync_front_porch = 310;
@@ -823,7 +823,7 @@ esp_err_t bsp_display_new_with_handles(const bsp_display_config_t *config, bsp_l
                           err, TAG, "Create ST7102 DPI panel");
         ESP_GOTO_ON_ERROR(esp_lcd_panel_reset(panel_handle), err, TAG, "Reset ST7102");
         ESP_GOTO_ON_ERROR(esp_lcd_panel_init(panel_handle), err, TAG, "Initialize ST7102");
-#if !(PET_P4_GY430 || PET_P4_PICO430)
+#if !PET_P4_PANEL_YDP430
         ESP_GOTO_ON_ERROR(esp_lcd_panel_disp_on_off(panel_handle, true), err, TAG, "Enable ST7102");
 #endif
     } else

@@ -34,7 +34,7 @@ def test_pico_panel_initialization(tmp_path):
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
-#define PET_P4_PICO430 1
+#define PET_P4_PANEL_YDP430 1
 typedef int esp_err_t, esp_lcd_dpi_panel_config_t;
 typedef void *esp_lcd_dsi_bus_handle_t, *esp_lcd_panel_io_handle_t;
 typedef struct panel {
@@ -78,7 +78,9 @@ int main(void) {
 '''
     source, exe = tmp_path / "panel.c", tmp_path / "panel.exe"
     source.write_text(harness, encoding="utf-8")
-    subprocess.run(["cc", "-std=c11", "-Wall", "-Werror", str(source), "-o", str(exe)], check=True)
+    subprocess.run(["cc", "-std=c11", "-Wall", "-Werror", "-I",
+                    str(ROOT / "components/esp32_p4_wifi6_touch_lcd_4_3/priv_include"),
+                    str(source), "-o", str(exe)], check=True)
     subprocess.run([str(exe)], check=True)
 
 
@@ -129,7 +131,7 @@ int main(void) {
 '''
     path, exe = tmp_path / "touch.c", tmp_path / "touch.exe"
     path.write_text(source, encoding="utf-8")
-    subprocess.run(["cc", "-std=c11", "-Wall", "-Werror", "-DPET_P4_PICO430=1",
+    subprocess.run(["cc", "-std=c11", "-Wall", "-Werror", "-DPET_P4_PICO430=1", "-DPET_P4_PANEL_YDP430=1",
                     "-I", str(tmp_path), "-I", str(ROOT / "main"), "-I", str(ROOT / "tests"),
                     "-I", str(ROOT / "components/esp32_p4_wifi6_touch_lcd_4_3/include"),
                     str(path), str(ROOT / "main/pet_p4_touch_st7123.c"), "-o", str(exe)], check=True)

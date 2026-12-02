@@ -10,9 +10,12 @@
 #include "esp_lcd_mipi_dsi.h"
 #include "sdkconfig.h"
 
+#if (PET_P4_GY430 || PET_P4_PICO430) && !PET_P4_PANEL_YDP430
+#error "YDP430 boards must be built with PET_P4_PANEL_YDP430=1 (see firmware/CMakeLists.txt)"
+#endif
 #define BSP_LCD_ST7102_LANES 2
-#if PET_P4_GY430 || PET_P4_PICO430
-#include "bsp/gy430_geometry.h"
+#if PET_P4_PANEL_YDP430
+#include "bsp/ydp430_geometry.h"
 #define BSP_LCD_ST7102_LANE_MBPS 820
 // Vendor example requests 37.8 MHz through this integer-MHz ESP-IDF field.
 #define BSP_LCD_ST7102_CLOCK_MHZ 37

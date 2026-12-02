@@ -4,10 +4,10 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
-#if PET_P4_GY430 || PET_P4_PICO430
-#include "bsp/gy430_geometry.h"
+#if PET_P4_PANEL_YDP430
+#include "bsp/ydp430_geometry.h"
 #include "esp_log.h"
-#define ST7123_Y_LIMIT GY430_PANEL_HEIGHT
+#define ST7123_Y_LIMIT YDP430_PANEL_HEIGHT
 // The production log ceiling is WARN; bring-up needs the identity the module reported.
 #define ST7123_REJECT(...) ESP_LOGW("pet-st7123", __VA_ARGS__)
 #else

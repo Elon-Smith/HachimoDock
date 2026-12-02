@@ -30,6 +30,11 @@ endif()
 if("$ENV{PET_P4_PICO430}" STREQUAL "1")
   idf_build_set_property(COMPILE_DEFINITIONS PET_P4_PICO430=1 APPEND)
 endif()
+if("$ENV{PET_P4_GY430}" STREQUAL "1" OR "$ENV{PET_P4_PICO430}" STREQUAL "1")
+  # Boards that carry the YDP430BT009-V1 panel. Panel code tests this one
+  # definition; the board definitions above cover only what differs per board.
+  idf_build_set_property(COMPILE_DEFINITIONS PET_P4_PANEL_YDP430=1 APPEND)
+endif()
 set(PROJECT_VER "0.7.103-p4-r284")
 if(DEFINED ENV{PET_P4_PROJECT_VER_OVERRIDE} AND NOT "$ENV{PET_P4_PROJECT_VER_OVERRIDE}" STREQUAL "")
   set(PROJECT_VER "$ENV{PET_P4_PROJECT_VER_OVERRIDE}")

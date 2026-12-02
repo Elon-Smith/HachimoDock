@@ -33,6 +33,7 @@ def compile_host(tmp, program, sources, flags=()):
             "cc",
             "-std=c11",
             "-DPET_P4_GY430=1",
+            "-DPET_P4_PANEL_YDP430=1",
             "-I",
             str(tmp),
             "-I",
@@ -72,7 +73,7 @@ def test_all_panel_pixels_and_clip_selection(tmp_path):
     exe = compile_host(
         tmp_path,
         r"""
-#include "bsp/gy430_geometry.h"
+#include "bsp/ydp430_geometry.h"
 #include "pet_p4_rgb565_rotate.h"
 #include "pet_p4_behavior.h"
 #include <assert.h>
@@ -85,7 +86,7 @@ int main(int argc, char **argv) {
     assert(pet_rgb565_rotate_panel(rotated,640*480,canvas,640,480));
     for(int y=0;y<800;y++) for(int x=0;x<480;x++) {
         int u=-1,v=-1;
-        bool inside=gy430_touch_to_canvas(x,y,&u,&v);
+        bool inside=ydp430_touch_to_canvas(x,y,&u,&v);
         assert(inside==(y>=80 && y<720));
         if(inside) assert(u==y-80 && v==479-x && rotated[(y-80)*480+x]==canvas[v*640+u]);
     }
@@ -417,7 +418,7 @@ def test_side_bar_strokes(tmp_path):
     exe = compile_host(
         tmp_path,
         r"""
-#include "bsp/gy430_geometry.h"
+#include "bsp/ydp430_geometry.h"
 #include "pet_p4_touch_core.h"
 #include <assert.h>
 #include <string.h>
@@ -432,7 +433,7 @@ static outcome_t stroke(const int (*pts)[2], int n) {
     uint64_t t=1000;
     for(int i=0;i<n;++i,t+=15) {
         int ux=0,uy=0;
-        if(!gy430_touch_follow(&blocked,p.down,pts[i][0],pts[i][1],&ux,&uy)) {
+        if(!ydp430_touch_follow(&blocked,p.down,pts[i][0],pts[i][1],&ux,&uy)) {
             if(pet_p4_pointer_update(&p,false,false,ux,uy,t,&pe)&&pe.kind==PET_P4_POINTER_CANCEL)out.cancelled=true;
             pet_p4_touch_decoder_init(&d,48,700);out.suppressed=true;continue;
         }
@@ -448,20 +449,20 @@ int main(void) {
     static const int right[][2]={{240,400},{240,520},{240,640},{240,700},{240,760},{240,795}};
     static const int left[][2]={{240,400},{240,280},{240,160},{240,100},{240,40},{240,3}};
     static const int from_bar[][2]={{240,30},{240,200},{240,400},{240,600}};
-    int ux,uy;assert(!gy430_touch_to_canvas(240,760,&ux,&uy));
+    int ux,uy;assert(!ydp430_touch_to_canvas(240,760,&ux,&uy));
     outcome_t r=stroke(right,6),l=stroke(left,6),b=stroke(from_bar,4);
     assert(r.gesture==PET_P4_TOUCH_SWIPE_RIGHT&&!r.cancelled&&!r.suppressed);
     assert(l.gesture==PET_P4_TOUCH_SWIPE_LEFT&&!l.cancelled&&!l.suppressed);
     assert(b.gesture==-1&&b.suppressed);
     /* Clamping keeps the far edge of the stroke on the canvas edge. */
     bool blocked=false;
-    assert(gy430_touch_follow(&blocked,true,-5,799,&ux,&uy)&&ux==639&&uy==479);
-    assert(gy430_touch_follow(&blocked,true,500,0,&ux,&uy)&&ux==0&&uy==0);
+    assert(ydp430_touch_follow(&blocked,true,-5,799,&ux,&uy)&&ux==639&&uy==479);
+    assert(ydp430_touch_follow(&blocked,true,500,0,&ux,&uy)&&ux==0&&uy==0);
     /* A bar contact stays blocked until the caller sees a release or its timeout. */
-    assert(!gy430_touch_follow(&blocked,false,240,10,&ux,&uy)&&blocked);
-    assert(!gy430_touch_follow(&blocked,false,240,400,&ux,&uy));
+    assert(!ydp430_touch_follow(&blocked,false,240,10,&ux,&uy)&&blocked);
+    assert(!ydp430_touch_follow(&blocked,false,240,400,&ux,&uy));
     blocked=false;
-    assert(gy430_touch_follow(&blocked,false,240,400,&ux,&uy)&&ux==320&&uy==239);
+    assert(ydp430_touch_follow(&blocked,false,240,400,&ux,&uy)&&ux==320&&uy==239);
     return 0;
 }
 """,
@@ -472,7 +473,7 @@ int main(void) {
     task = touch[touch.index("static void touch_task(void *arg) {"):]
     stale = task.index("if (border_blocked && monotonic_ms() - last_contact_ms >= release_timeout_ms)")
     assert stale < task.index("if (!contact_ambiguous) {", stale)
-    assert "gy430_touch_follow(&border_blocked, pointer.down, x, y, &ui_x, &ui_y)" in task
+    assert "ydp430_touch_follow(&border_blocked, pointer.down, x, y, &ui_x, &ui_y)" in task
 
 
 def test_card_fallback_cancels_in_flight_reads():

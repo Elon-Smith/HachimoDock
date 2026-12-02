@@ -136,7 +136,7 @@ static void touch_task(void *arg) {
   pet_p4_touch_decoder_t decoder;
   pet_p4_pointer_decoder_t pointer = {0};
   int track_id = -1;
-#if PET_P4_GY430 || PET_P4_PICO430
+#if PET_P4_PANEL_YDP430
   bool border_blocked = false;
 #endif
 #if PET_SOFT_BACK_ENABLED
@@ -188,7 +188,7 @@ static void touch_task(void *arg) {
       if (err == ESP_OK && !fresh) {
         // Missing a fresh report is not a release. Cancel a stale stroke.
         contact_ambiguous = pointer.down && monotonic_ms() - last_contact_ms >= release_timeout_ms;
-#if PET_P4_GY430 || PET_P4_PICO430
+#if PET_P4_PANEL_YDP430
         // A lost release report must not swallow the next canvas tap.
         if (border_blocked && monotonic_ms() - last_contact_ms >= release_timeout_ms)
           border_blocked = false;
@@ -210,7 +210,7 @@ static void touch_task(void *arg) {
       else if (fresh) system_back = pet_soft_back_update(&back_key, pressed, contact_ambiguous,
           pointer.down, border_blocked, slot, x, y, monotonic_ms());
 #endif
-#if PET_P4_GY430 || PET_P4_PICO430
+#if PET_P4_PANEL_YDP430
       if (fresh && !pressed && !contact_ambiguous) border_blocked = false;
 #endif
       if (pressed) {
@@ -221,8 +221,8 @@ static void touch_task(void *arg) {
           if (!pet_p4_touch_cst328_to_ui(x, y, g_cst328_info.x_resolution,
               g_cst328_info.y_resolution, &ui_x, &ui_y)) err = ESP_ERR_INVALID_RESPONSE;
         } else {
-#if PET_P4_GY430 || PET_P4_PICO430
-          if (!gy430_touch_follow(&border_blocked, pointer.down, x, y, &ui_x, &ui_y)) {
+#if PET_P4_PANEL_YDP430
+          if (!ydp430_touch_follow(&border_blocked, pointer.down, x, y, &ui_x, &ui_y)) {
             pressed = false;
             contact_ambiguous = true;
           }
@@ -432,7 +432,7 @@ bool pet_p4_touch_try_st7123(void) {
   if (err == ESP_OK) err = bus ? i2c_master_probe(bus, PET_ST7123_ADDRESS, 20) : ESP_ERR_INVALID_STATE;
   pet_st7123_t detected;
   if (err == ESP_OK) err = pet_st7123_open(bus, &detected);
-#if PET_P4_GY430 || PET_P4_PICO430
+#if PET_P4_PANEL_YDP430
   // Keep the real cause (no ACK, not scanning, wrong limits) for diagnostics.
   g_primary_error = err;
 #endif
@@ -490,7 +490,7 @@ esp_err_t pet_p4_touch_init(void) {
   if (g_address != PET_CST328_ADDRESS && g_address != PET_ST7123_ADDRESS)
 #endif
   {
-#if PET_P4_GY430 || PET_P4_PICO430
+#if PET_P4_PANEL_YDP430
     // GY has only the ST7123 at 0x55; report why its probe failed.
     g_init_stage = "st7123";
     ESP_LOGW(TAG, "ST7123 touch not identified: %s", esp_err_to_name(g_primary_error));
