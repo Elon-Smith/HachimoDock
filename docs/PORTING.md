@@ -69,6 +69,19 @@ git diff --stat v0.1.265 dev
 
 需要逐项看的地方：显示与触控驱动、设备协议、分区与 OTA、依赖锁、桌面端的板型识别。
 
+## 依赖锁
+
+组件清单 `firmware/main/idf_component.yml` 与原程序相同，四个目标共用。每类目标有自己的锁文件：
+
+| 锁文件 | 目标 | `dl_fft` / `esp-dl` |
+| --- | --- | --- |
+| `dependencies.lock`、`dependencies.v3.lock` | Pico | 0.7.0 / 3.3.11 |
+| `dependencies.wifi-v1.lock`、`dependencies.wifi-v3.lock` | GY | 0.8.0 / 3.3.15 |
+
+这些版本就是两块板各自实机时用的版本。Pico 的两个锁只比原程序多改了 `manifest_hash` 一行：原程序这两个锁里的哈希与当前清单对不上，组件管理器会把锁当作过期重新求解，把上面的组件升到最新版。把哈希改成当前值后，锁被原样接受。
+
+每次构建后用 `git status` 看锁文件有没有被改动。被改动说明发生了重新求解，产物用的不是锁里的版本，不能当作已验证的固件。不要用在清单里钉版本的办法来固定 Pico 的依赖：清单是共用的，那样会连带把 GY 的依赖降级。
+
 ## 构建与测试
 
 四个目标是 `esp32_p4_gy430_v1`、`esp32_p4_gy430_v3`、`esp32_p4_pico430_v1`、`esp32_p4_pico430_v3`。v1 对应芯片修订 1.x，v3 对应 3.x，两者用不同的 ESP-IDF，要放在各自的 PlatformIO 目录里构建，细节见 [PICO430.md](hardware/PICO430.md) 和 [GY430.md](hardware/GY430.md) 的复现一节。
