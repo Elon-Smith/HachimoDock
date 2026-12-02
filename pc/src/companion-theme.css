@@ -184,10 +184,11 @@ button,input,select,textarea {
   white-space: nowrap;
 }
 
-.channel-row__settings {
-  grid-column:1/-1;
-  padding-inline-start:38px;
+.channel-row:has(.channel-row__settings) {
+  grid-template-columns: minmax(0, 1fr) auto auto;
 }
+.channel-row__settings { grid-column:2; grid-row:1; }
+.channel-row__settings + .channel-row__follow { grid-column:3; }
 .companion-hero {
   display:grid;
   grid-template-columns:1fr minmax(220px,400px);

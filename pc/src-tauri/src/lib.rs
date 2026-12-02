@@ -164,6 +164,7 @@ mod realtime_chat;
 mod acoustic_acceptance;
 #[cfg(test)]
 mod graphics_acceptance;
+mod ble_transport;
 #[cfg(test)]
 mod background_acceptance;
 mod desktop_agent;
@@ -477,8 +478,18 @@ fn reconnect_usb_serial_to_expected_board(
 /// Build a reqwest blocking client that is *immune* to system / shell HTTP
 /// proxy env vars (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, …).
 ///
-/// Requests to the bridge sidecar and the device's setup access point
-/// use direct connections so a system or shell proxy cannot intercept them.
+/// HTTP routed through this helper is exclusively loopback or LAN
+/// (`127.0.0.1:23333` to the bridge sidecar, `192.168.44.1:80` to the
+/// board's AP-mode HTTP server). `reqwest`'s default behaviour is to
+/// honour `ALL_PROXY` regardless, and its `NO_PROXY` parser is stricter
+/// than curl's — so a developer who runs a SOCKS/HTTP proxy in their
+/// shell (e.g. `ALL_PROXY=http://127.0.0.1:63762`) ends up routing
+/// loopback-to-loopback traffic through the proxy, which then refuses
+/// to relay it back into 127.0.0.1 and we surface "error sending
+/// request for url …". The user-visible symptom looked like the bridge
+/// was down, when in fact only the HTTP transport was misrouted.
+///
+/// We never want to proxy these calls; force `.no_proxy()` everywhere.
 fn lan_http_client(timeout: Duration) -> Result<reqwest::blocking::Client, String> {
     reqwest::blocking::Client::builder()
         .no_proxy()
@@ -501,7 +512,7 @@ fn resolve_usb_inject_agent_id() -> String {
                 .iter()
                 .find_map(|agent| normalize_agent_id(agent))
         })
-        .unwrap_or_else(|| "codex".to_string())
+        .unwrap_or_default()
 }
 
 fn extract_usb_voice_input_text(payload: &serde_json::Value) -> Option<String> {
@@ -695,16 +706,19 @@ fn agent_uses_visible_composer(agent_id: &str) -> bool {
     /* DeepSeek Harness desktop voice is the OS accessibility composer adapter
      * (see integrations/dsh-hachimodock/README.md); the plugin voice endpoints
      * are a legacy ticket flow and do not register a desktop voice owner. */
-    matches!(agent_id, "codex" | "claude-code" | "workbuddy" | "devin" | "deepseek-harness" | "antigravity")
+    matches!(agent_id, "codex" | "claude-code" | "workbuddy" | "devin" | "deepseek-harness" | "antigravity" | "doubao-work" | "trae")
 }
 
 fn agent_streams_voice_draft(agent_id: &str) -> bool {
     // Rich-text desktop editors use one final insertion, preserving the same
     // draft and selection rather than pasting every ASR hypothesis.
-    agent_uses_visible_composer(agent_id) && !matches!(agent_id, "workbuddy" | "devin" | "deepseek-harness" | "antigravity")
+    agent_uses_visible_composer(agent_id) && !matches!(agent_id, "workbuddy" | "devin" | "deepseek-harness" | "antigravity" | "doubao-work" | "trae")
 }
 
 fn device_voice_platform_block_reason(agent_id: &str, is_macos: bool) -> Option<&'static str> {
+    if agent_id == "kiro" {
+        return Some("Kiro 支持状态跟随，暂不支持按键语音输入。");
+    }
     if agent_id == "antigravity" && !is_macos {
         return Some("Antigravity 按键语音输入目前支持 macOS 桌面版。");
     }
@@ -748,6 +762,8 @@ fn check_codex_accessibility_permission() -> serde_json::Value {
             "macos"
         } else if cfg!(windows) {
             "windows"
+        } else if cfg!(target_os = "linux") {
+            "linux"
         } else {
             "other"
         },
@@ -896,6 +912,8 @@ fn request_codex_accessibility_permission() -> serde_json::Value {
             "macos"
         } else if cfg!(windows) {
             "windows"
+        } else if cfg!(target_os = "linux") {
+            "linux"
         } else {
             "other"
         },
@@ -1150,23 +1168,17 @@ fn register_device_voice_writer_startup(context: &Arc<DeviceVoiceContext>)
 
 fn device_voice_target_snapshot(board_device_id: &str) -> P4SessionBinding {
     let board_device_id = board_device_id.trim();
+    let agent_id = resolve_usb_inject_agent_id();
     if let Ok(binding) = p4_session_binding().lock() {
-        if !board_device_id.is_empty()
-            && binding.board_device_id == board_device_id
-            && !binding.agent_id.is_empty()
+        if !board_device_id.is_empty() && binding.board_device_id == board_device_id
+            && !agent_id.is_empty() && binding.agent_id == agent_id
         {
             return binding.clone();
         }
     }
-    let (agent_id, session_id) = resolve_usb_inject_target(board_device_id);
     P4SessionBinding {
         board_device_id: board_device_id.to_string(),
         agent_id,
-        session_id: if session_id == "auto" {
-            String::new()
-        } else {
-            session_id
-        },
         session_title: String::new(),
         ..P4SessionBinding::default()
     }
@@ -1187,7 +1199,7 @@ fn should_use_current_visible_session(
     agent_uses_visible_composer(agent_id)
         && (agent_is_frontmost
             || session_queue_empty
-            || matches!(agent_id, "workbuddy" | "devin" | "codex" | "deepseek-harness" | "antigravity"))
+            || matches!(agent_id, "workbuddy" | "devin" | "codex" | "deepseek-harness" | "antigravity" | "doubao-work" | "trae"))
 }
 
 fn voice_needs_current_composer(target: &P4SessionBinding, frontmost: bool, empty_queue: bool) -> bool {
@@ -1207,7 +1219,7 @@ fn device_voice_bound_target_is_addressable(
     session_queue_empty: bool,
     target: &P4SessionBinding,
 ) -> bool {
-    !matches!(target.agent_id.as_str(), "workbuddy" | "devin" | "deepseek-harness" | "antigravity")
+    !matches!(target.agent_id.as_str(), "workbuddy" | "devin" | "deepseek-harness" | "antigravity" | "doubao-work" | "trae")
         && !session_queue_empty
         && !target.session_id.is_empty()
         && !target.session_title.is_empty()
@@ -2516,6 +2528,10 @@ fn start_device_voice_context(
         #[cfg(target_os = "macos")]
         focused_text_target: Mutex::new(None),
     });
+    if context.target.agent_id.is_empty() {
+        fail_device_voice_context(&context, "暂无可跟随的 Agent，请在客户端检测并选择 Agent 后再试。");
+        return;
+    }
     // The desktop task gate can include a slow release acknowledgement.
     // A USB receive callback must reject this new capture rather than wait.
     let composer_gate = match desktop_agent::try_composer_gate() {
@@ -2795,7 +2811,7 @@ fn continue_device_voice_context_start(context: Arc<DeviceVoiceContext>, agent_i
                 let start_bound = |callback: Arc<
                     dyn Fn(codex_composer::CodexComposerEvent) + Send + Sync,
                 >| {
-                    if matches!(startup_context.target.agent_id.as_str(), "workbuddy" | "devin" | "deepseek-harness" | "antigravity") {
+                    if matches!(startup_context.target.agent_id.as_str(), "workbuddy" | "devin" | "deepseek-harness" | "antigravity" | "doubao-work" | "trae") {
                         Err(format!("请打开 {} 的目标对话后再开始语音输入", visible_composer_agent_label(&startup_context.target.agent_id)))
                     } else if startup_context.target.agent_id == "claude-code" {
                         codex_composer::CodexComposerBridge::start_claude(
@@ -3195,15 +3211,13 @@ fn usb_session_binding_allows(
 }
 
 fn resolve_usb_inject_target(board_device_id: &str) -> (String, String) {
+    let selected = resolve_usb_inject_agent_id();
     if let Some(binding) = p4_session_binding_for_board(board_device_id) {
-        // A board connection can publish a binding row before the agent sync
-        // fills agentId. An empty agent here used to produce an untargeted
-        // device-voice context, so fall back to the selected bridge agent.
-        if !binding.agent_id.trim().is_empty() {
-            return (binding.agent_id, binding.session_id);
+        if binding.agent_id == selected {
+            return (selected, binding.session_id);
         }
     }
-    (resolve_usb_inject_agent_id(), "auto".to_string())
+    (selected, "auto".to_string())
 }
 
 fn pc_audio_binding_matches(board_device_id: &str, generation: u64) -> bool {
@@ -3494,6 +3508,9 @@ fn forward_usb_agent_input_to_bridge(
         .unwrap_or_default()
         .to_string();
     let agent_id = agent_id.trim().to_string();
+    if agent_id.is_empty() {
+        return Err("暂无可跟随的 Agent，请在客户端检测并选择 Agent 后再试。".into());
+    }
     let session_id = if session_id.trim().is_empty() {
         "auto".to_string()
     } else {
@@ -4063,7 +4080,7 @@ const BRIDGE_LAUNCH_AGENT_LABEL: &str = "com.petmanager.status-bridge";
 const BRIDGE_WINDOWS_STARTUP_SCRIPT_NAME: &str = "Pet Manager Status Bridge.cmd";
 const USB_STATE_MAX_AGE_MS: u64 = 10 * 60 * 1000;
 const USB_BRIDGE_SCAN_MAX_FILES: usize = 64;
-const KNOWN_USB_STATE_SOURCES: [&str; 9] = [
+const KNOWN_USB_STATE_SOURCES: [&str; 12] = [
     "claude-code",
     "codex",
     "openclaw",
@@ -4073,6 +4090,9 @@ const KNOWN_USB_STATE_SOURCES: [&str; 9] = [
     "devin",
     "hermes",
     "cursor-agent",
+    "doubao-work",
+    "trae",
+    "kiro",
 ];
 #[cfg(windows)]
 const CREATE_NO_WINDOW_FLAG: u32 = 0x08000000;
@@ -4654,9 +4674,9 @@ async fn dispatch_remote_cli_binding(
 
         require_detected_follow_target(&target_source)?;
 
-        let usb_status = usb_manager.status();
+        let usb_status = usb_manager.link_status();
         if !usb_status.connected {
-            return Err("切换跟随需要 USB 连接，请连接设备后重试。".to_string());
+            return Err("切换跟随需要 USB 或蓝牙连接，请连接设备后重试。".to_string());
         }
         let board_device_id = normalize_topic_segment(usb_status.board_device_id.clone(), "");
         if board_device_id.is_empty() {
@@ -4835,20 +4855,13 @@ fn save_device_binding(binding: DeviceBinding) -> Result<Vec<DeviceBinding>, Str
     // can start the bridge without manual setup.
     let _profile_gate = bridge_profile_write_gate().lock().map_err(|_| "profile update unavailable".to_string())?;
     let config_path = get_bridge_profile_path()?;
-    if !config_path.exists() {
-        let profile = BridgeProfileFile {
-            version: 1,
-            updated_at: current_timestamp_ms(),
-            desktop_device_id,
-            mqtt_url: default_mqtt_url(),
-            mqtt_namespace: DEFAULT_NAMESPACE.to_string(),
-            mqtt_username: default_mqtt_username(),
-            mqtt_password: default_mqtt_password(),
-            pet_channel_id: DEFAULT_PET_CHANNEL_ID.to_string(),
-            enabled_agents: Vec::new(),
-            selected_agent_id: String::new(),
-            dsh_approval_timeout_ms: None,
-        };
+    let mut profile = read_bridge_profile(&config_path)?.unwrap_or_default();
+    if profile.desktop_device_id.trim().is_empty() {
+        // First-run Agent scanning can save a selection before the first USB binding.
+        profile.desktop_device_id = desktop_device_id;
+        profile.version = 1;
+        profile.updated_at = current_timestamp_ms();
+        profile = apply_bridge_profile_defaults(normalize_bridge_profile(profile));
         let profile_payload = serde_json::to_vec_pretty(&profile).map_err(|e| e.to_string())?;
         write_private_file(&config_path, &profile_payload)?;
     }
@@ -5427,7 +5440,7 @@ fn set_p4_session_binding_blocking(
     }
     let result = binding;
 
-    let status = usb_manager.status();
+    let status = usb_manager.link_status();
     if !status.connected || status.board_device_id != board_device_id || status.connection_id != connection_id.to_string() {
         return Err("USB session scope changed; binding not committed".into());
     }
@@ -5602,9 +5615,9 @@ async fn button_config_signal(
     expectedConnectionId: Option<String>,
     usb_manager: tauri::State<'_, usb_serial::UsbSerialManager>,
 ) -> Result<serde_json::Value, String> {
-    let usb_status = usb_manager.status();
+    let usb_status = usb_manager.link_status();
     if !usb_status.connected {
-        return Err("USB 未连接,无法通过 USB OTA 下发按钮配置".to_string());
+        return Err("设备未连接,无法下发按钮配置".to_string());
     }
     if bindings.is_empty() {
         return Err("按钮配置为空,无法下发".to_string());
@@ -6166,9 +6179,24 @@ fn require_idle_agent_switch(board: Option<&str>) -> Result<(), String> {
 }
 
 fn write_agent_selection(input: AgentSelectionInput) -> Result<AgentSelectionResponse, String> {
+    persist_agent_selection(input, false)
+}
+
+fn persist_agent_selection(input: AgentSelectionInput, only_if_unset: bool) -> Result<AgentSelectionResponse, String> {
     let _profile_gate = bridge_profile_write_gate().lock().map_err(|_| "profile update unavailable".to_string())?;
     let config_path = get_bridge_profile_path()?;
     let mut profile = read_bridge_profile(&config_path)?.unwrap_or_default();
+    if only_if_unset {
+        profile = normalize_bridge_profile(profile);
+        if !profile.selected_agent_id.is_empty() {
+            return Ok(AgentSelectionResponse {
+                enabled_agents: profile.enabled_agents,
+                selected_agent_id: profile.selected_agent_id,
+                has_saved_selection: true,
+                config_path: config_path.display().to_string(),
+            });
+        }
+    }
     profile.version = 1;
     profile.updated_at = current_timestamp_ms();
     let selected = input.selected_agent_id.as_deref().unwrap_or("");
@@ -6197,8 +6225,9 @@ fn write_agent_selection(input: AgentSelectionInput) -> Result<AgentSelectionRes
 #[tauri::command]
 fn save_agent_selection(
     input: AgentSelectionInput,
+    only_if_unset: Option<bool>,
 ) -> Result<AgentSelectionResponse, String> {
-    write_agent_selection(input)
+    persist_agent_selection(input, only_if_unset.unwrap_or(false))
 }
 
 fn bridge_runtime_lifecycle_lock() -> &'static Mutex<()> {
@@ -7600,7 +7629,7 @@ fn detect_mimocode() -> DetectedAgent {
 
     DetectedAgent {
         id: "mimocode".to_string(),
-        label: "MiMo Desktop / MiMoCode".to_string(),
+        label: if cfg!(target_os = "linux") { "MiMoCode" } else { "MiMo Desktop / MiMoCode" }.to_string(),
         detected,
         ready: status == "ready",
         status,
@@ -7912,6 +7941,128 @@ fn detect_dsh_with_home(home: Option<&Path>) -> DetectedAgent {
     }
 }
 
+const KIRO_HOOK_FILE_NAME: &str = "hachimodock-status.json";
+fn classify_kiro_detection(
+    has_install: bool,
+    hooks_registered: bool,
+) -> (bool, bool, &'static str, String) {
+    if !has_install {
+        return (
+            false,
+            false,
+            "not_found",
+            "当前没有发现 Kiro IDE、Kiro CLI 或 ~/.kiro 本地配置。".to_string(),
+        );
+    }
+    if hooks_registered {
+        // Hooks are Kiro's only transport, so registered hooks mean the
+        // channel is fully usable for state following.
+        return (
+            true,
+            true,
+            "ready",
+            "Kiro 状态 Hook 已就绪，可跟随状态与气泡；暂不支持按键语音输入。".into(),
+        );
+    }
+    (
+        true,
+        false,
+        "needs_hook",
+        "已检测到 Kiro。跟随后客户端会在 ~/.kiro/hooks 写入状态 Hook。".into(),
+    )
+}
+fn find_kiro_app(home: Option<&Path>) -> Option<PathBuf> {
+    #[cfg(target_os = "macos")]
+    {
+        let mut candidates = vec![PathBuf::from("/Applications/Kiro.app")];
+        if let Some(home) = home {
+            candidates.push(home.join("Applications/Kiro.app"));
+        }
+        if let Some(found) = candidates.into_iter().find(|path| path.is_dir()) {
+            return Some(found);
+        }
+    }
+    #[cfg(windows)]
+    if let Some(local) = env::var_os("LOCALAPPDATA").map(PathBuf::from) {
+        let candidate = local.join("Programs").join("Kiro").join("Kiro.exe");
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    let _ = home;
+    None
+}
+fn detect_desktop_work_agent(id: &str, name: &str, apps: &[&str]) -> DetectedAgent {
+    let home = get_home_dir().ok();
+    #[cfg(target_os = "macos")]
+    let roots = macos_application_directories(home.as_deref());
+    #[cfg(windows)]
+    let roots: Vec<_> = [std::env::var_os("LOCALAPPDATA").map(PathBuf::from),
+        std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join("Programs")),
+        std::env::var_os("ProgramFiles").map(PathBuf::from)].into_iter().flatten().collect();
+    #[cfg(target_os = "linux")]
+    let roots = vec![PathBuf::from("/opt")];
+    let app = roots.iter().flat_map(|root| apps.iter().map(move |app| {
+        if cfg!(target_os = "macos") { root.join(format!("{app}.app")) }
+        else if cfg!(windows) { root.join(app).join(format!("{app}.exe")) }
+        else { root.join(app.to_lowercase()) }
+    })).find(|path| path.exists());
+    let config = if id == "trae" {
+        home.as_ref().and_then(|root| [".trae-cn", ".trae"].iter()
+            .map(|dir|root.join(dir)).find(|p| p.is_dir()))
+    } else if cfg!(target_os = "macos") {
+        home.map(|root|root.join("Library/Application Support/DoubaoWork"))
+    } else { std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join("DoubaoWork")) };
+    let detected = app.is_some() || config.as_ref().is_some_and(|p|p.is_dir());
+    DetectedAgent {
+        id: id.into(), label: name.into(), detected, ready: detected,
+        status: if detected {"detected"} else {"missing"}.into(),
+        detail: format!("跟随 {name} 的会话状态，向当前对话输入语音。"),
+        command_path: app.map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
+        config_path: config.map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
+        activity_path: String::new(), can_sync_hook: detected && id == "trae",
+    }
+}
+
+fn detect_kiro() -> DetectedAgent {
+    let home = get_home_dir().ok();
+    let kiro_dir = home.as_ref().map(|path| path.join(".kiro"));
+    let has_config_dir = kiro_dir.as_ref().is_some_and(|path| path.is_dir());
+    let hooks_path = kiro_dir
+        .as_ref()
+        .map(|path| path.join("hooks").join(KIRO_HOOK_FILE_NAME));
+    let hooks_registered = hooks_path.as_ref().is_some_and(|path| {
+        fs::read_to_string(path).is_ok_and(|text| text.contains("kiro-hook.js"))
+    });
+    let app = find_kiro_app(home.as_deref());
+    let cli = find_agent_executable(
+        "kiro-cli",
+        home.as_deref(),
+        &[".local/bin/kiro-cli", ".local/bin/kiro-cli.exe"],
+        "kiro-cli.exe",
+    );
+    let (detected, ready, status, detail) =
+        classify_kiro_detection(has_config_dir || app.is_some() || cli.is_some(), hooks_registered);
+    DetectedAgent {
+        id: "kiro".to_string(),
+        label: "Kiro".to_string(),
+        detected,
+        ready,
+        status: status.to_string(),
+        detail,
+        command_path: cli
+            .or_else(|| app.map(|path| path.to_string_lossy().into_owned()))
+            .unwrap_or_default(),
+        config_path: hooks_path
+            .map(|path| path.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+        activity_path: kiro_dir
+            .map(|path| path.join("sessions").to_string_lossy().into_owned())
+            .unwrap_or_default(),
+        can_sync_hook: has_config_dir,
+    }
+}
+
 fn classify_cursor_detection(
     cli_path: Option<&str>,
     has_config_dir: bool,
@@ -8070,7 +8221,21 @@ fn detect_antigravity() -> DetectedAgent {
     }
 }
 
+fn agent_available_on_host(id: &str) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        static EXCLUSIONS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+        !EXCLUSIONS.get_or_init(|| serde_json::from_str(include_str!("../../src/lib/linux-agent-exclusions.json"))
+            .expect("valid packaged agent exclusions")).iter().any(|entry| entry == id)
+    }
+    #[cfg(not(target_os = "linux"))]
+    { let _ = id; true }
+}
+
 fn require_detected_follow_target(agent: &str) -> Result<(), String> {
+    if !agent_available_on_host(agent) {
+        return Err("当前系统没有此 Agent 的原生客户端".into());
+    }
     if agent == "antigravity" && !detect_antigravity().detected {
         return Err("尚未检测到 Antigravity，请打开桌面版或创建会话后重新扫描。".into());
     }
@@ -8097,11 +8262,16 @@ fn detect_local_agents_inner(devin_cloud_enabled: bool) -> Result<AgentDiscovery
         detect_openclaw(),
         detect_mimocode(),
         detect_dsh(),
+        #[cfg(not(target_os = "linux"))]
         detect_workbuddy(),
         detect_devin(devin_cloud_enabled),
         detect_hermes(),
         detect_antigravity(),
         detect_cursor(),
+        detect_kiro(),
+        #[cfg(not(target_os = "linux"))]
+        detect_desktop_work_agent("doubao-work", "豆包工作", &["DoubaoWork"]),
+        detect_desktop_work_agent("trae", "TRAE", &["Trae CN", "Trae"]),
     ];
 
     Ok(AgentDiscoveryResponse {
@@ -8192,12 +8362,7 @@ async fn download_bytes(url: String, timeout_ms: Option<u64>, max_bytes: Option<
                 status.as_u16()
             ));
         }
-        let bytes = if let Some(limit) = max_bytes {
-            generation_http::read_image_bytes_bounded(response, &mut diagnostic,
-                limit.clamp(1, generation_http::MAX_RESPONSE_BYTES as u64) as usize).await?
-        } else {
-            response.bytes().await.map_err(|e| diagnostic.transport_error(&e))?.to_vec()
-        };
+        let bytes = generation_http::read_download_bytes(response, &mut diagnostic, max_bytes).await?;
         diagnostic.phase = "complete".into();
         diagnostic.outcome = "success".into();
         Ok(bytes)
@@ -8417,7 +8582,7 @@ async fn usb_send_speech(
     request_receipt: Option<bool>,
 ) -> Result<(), String> {
     // Snapshot the latest known active state before injecting transient test speech.
-    let owner = usb_manager.status();
+    let owner = usb_manager.link_status();
     if !owner.connected
         || expected_boot_id.as_ref().is_some_and(|boot| boot != &owner.boot_id)
         || expected_board_device_id.as_ref().is_some_and(|board| board != &owner.board_device_id)
@@ -8543,11 +8708,216 @@ async fn usb_audio_capture_control(
     )
 }
 
+// Produced by the existing offline scanner; the UI status poll never opens a port.
+static USB_SCAN_STATE: std::sync::Mutex<&'static str> = std::sync::Mutex::new("scanning");
+
+fn set_usb_scan_state(value: &'static str) {
+    if let Ok(mut state) = USB_SCAN_STATE.lock() { *state = value; }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DesktopUsbStatus {
+    #[serde(flatten)]
+    status: usb_serial::UsbConnectionStatus,
+    scan_state: &'static str,
+}
+
 #[tauri::command]
 async fn usb_get_status(
     usb_manager: tauri::State<'_, usb_serial::UsbSerialManager>,
-) -> Result<usb_serial::UsbConnectionStatus, String> {
-    Ok(usb_manager.status())
+) -> Result<DesktopUsbStatus, String> {
+    let status = usb_manager.link_status();
+    let scan_state = if status.connected { "connected" } else {
+        *USB_SCAN_STATE.lock().map_err(|e| e.to_string())?
+    };
+    Ok(DesktopUsbStatus { status, scan_state })
+}
+
+#[cfg(target_os = "macos")]
+fn desktop_ble_target_file() -> Result<PathBuf,String> {
+    Ok(get_home_dir()?.join(".claw-pet/ble-data-board"))
+}
+
+#[cfg(target_os = "macos")]
+fn valid_ble_target(value: &str) -> bool {
+    value.len() == 15 && value.starts_with("p4-") && value[3..].bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+#[cfg(target_os = "macos")]
+fn desktop_ble_target() -> Option<String> {
+    std::fs::read_to_string(desktop_ble_target_file().ok()?).ok().filter(|s| valid_ble_target(s))
+}
+
+#[tauri::command]
+fn desktop_ble_setting(app: tauri::AppHandle, usb: tauri::State<'_,usb_serial::UsbSerialManager>,
+                       board: Option<String>, enabled: Option<bool>) -> Result<serde_json::Value,String> {
+    #[cfg(target_os = "macos")]
+    {
+        static UPDATE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _guard = UPDATE.lock().map_err(|_| "蓝牙设置繁忙")?;
+        let mut target = desktop_ble_target();
+        if let Some(on) = enabled {
+            let id = board.as_deref().filter(|s|valid_ble_target(s)).ok_or("请先选择设备")?;
+            if !on && target.as_deref().is_some_and(|current| current != id) {
+                return Err("当前蓝牙设备已变化，请重新读取。".into());
+            }
+            target = on.then(|| id.to_owned());
+            let path = desktop_ble_target_file()?;
+            let parent = path.parent().ok_or("无法保存蓝牙设置")?;
+            ensure_private_directory(parent)?;
+            let mut file = tempfile::NamedTempFile::new_in(parent).map_err(|e|e.to_string())?;
+            std::io::Write::write_all(&mut file,target.as_deref().unwrap_or("").as_bytes()).map_err(|e|e.to_string())?;
+            file.persist(path).map_err(|e|e.to_string())?;
+            if on && BLE_TRANSPORT.get().is_none() {
+                start_ble_transport(app, usb.inner().clone());
+            }
+            if let Some(link) = BLE_TRANSPORT.get() { link.set_target(target.clone()); }
+        }
+        let connected = BLE_TRANSPORT.get().is_some_and(|t| t.status().secure_bonded) && target.is_some();
+        Ok(serde_json::json!({"supported":true,"target":target,"connected":connected}))
+    }
+    #[cfg(not(target_os = "macos"))]
+    { let _ = (app,usb,board,enabled); Ok(serde_json::json!({"supported":false})) }
+}
+
+#[cfg(target_os = "macos")]
+static BLE_TRANSPORT: OnceLock<Arc<ble_transport::imp::BleTransport>> = OnceLock::new();
+#[cfg(target_os = "macos")]
+static LAST_BLE_BIND_AT_MS: AtomicU64 = AtomicU64::new(0);
+#[cfg(target_os = "macos")]
+const BLE_BIND_RETRY_MS: u64 = 3_000;
+
+#[cfg(target_os = "macos")]
+fn send_ble_bind_for_generation(usb: &usb_serial::UsbSerialManager, generation: u64) {
+    if usb.status().connected || usb.prefers_wifi() || generation == 0 {
+        return;
+    }
+    let desktop_id = sync_usb_desktop_device_id(usb).unwrap_or_default();
+    let bind = serde_json::json!({
+        "topic": "bind",
+        "payload": { "desktopDeviceId": desktop_id },
+    });
+    if let (Some(t), Ok(line)) = (BLE_TRANSPORT.get(), serde_json::to_string(&bind)) {
+        LAST_BLE_BIND_AT_MS.store(current_timestamp_ms(), Ordering::Release);
+        if let Err(err) = t.send_line_bound(generation, &line) {
+            eprintln!("[ble] bind send failed: {err}");
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn ensure_ble_bind_when_usb_idle(usb: &usb_serial::UsbSerialManager, now_ms: u64) {
+    if usb.status().connected || usb.prefers_wifi() {
+        return;
+    }
+    if let Some(t) = BLE_TRANSPORT.get() {
+        let status = t.status();
+        if status.secure_bonded && status.generation != 0 && status.hello.is_none() {
+            let last_ms = LAST_BLE_BIND_AT_MS.load(Ordering::Acquire);
+            if now_ms.saturating_sub(last_ms) >= BLE_BIND_RETRY_MS {
+                send_ble_bind_for_generation(usb, status.generation);
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+struct MacBleBackend(Arc<ble_transport::imp::BleTransport>);
+
+#[cfg(target_os = "macos")]
+impl usb_serial::BleLinkBackend for MacBleBackend {
+    fn status(&self) -> usb_serial::UsbConnectionStatus {
+        let s = self.0.status();
+        if !s.secure_bonded {
+            return usb_serial::UsbSerialManager::ble_status_from_hello(0, &serde_json::Value::Null);
+        }
+        match s.hello.as_ref() {
+            Some(hello) => usb_serial::UsbSerialManager::ble_status_from_hello(s.generation, hello),
+            None => usb_serial::UsbSerialManager::ble_status_from_hello(0, &serde_json::Value::Null),
+        }
+    }
+
+    fn send_line_bound(&self, generation: u64, line: &str) -> Result<(), String> {
+        self.0.send_line_bound(generation, line)
+    }
+
+    fn verify_current_board(&self, board: &str, generation: u64) -> Result<(), String> {
+        self.0.verify_current_board(board, generation)
+    }
+
+    fn clear_tx_queue(&self) {
+        self.0.clear_tx_queue();
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn start_ble_transport(
+    app_handle: tauri::AppHandle,
+    usb_manager: usb_serial::UsbSerialManager,
+) {
+    let emitter_line = app_handle.clone();
+    let usb_line = usb_manager.clone();
+    let emitter_ev = app_handle.clone();
+    let usb_ev = usb_manager.clone();
+
+    let transport = Arc::new(ble_transport::imp::BleTransport::new(
+        move |generation, line| {
+            let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&line) else {
+                return;
+            };
+            let Some(topic) = parsed.get("topic").and_then(serde_json::Value::as_str) else {
+                return;
+            };
+            let topic = topic.to_string();
+            let payload = parsed
+                .get("payload")
+                .cloned()
+                .unwrap_or(serde_json::Value::Null);
+            if !usb_line.handle_ble_message(generation, &topic, &payload) {
+                return;
+            }
+
+            if topic == "hello" {
+                // Immediately send a heartbeat carrying host local clock + wasmUv
+                // so time-dependent widgets (e.g. Hope Train) calibrate right away.
+                let _ = usb_line.send(
+                    "system/heartbeat",
+                    &serde_json::json!({ "tsMs": current_timestamp_ms() }),
+                );
+                if !usb_line.status().connected {
+                    let _ = forward_current_state_after_usb_connect(&usb_line);
+                }
+            }
+            if !usb_line.status().connected && topic != "wasm/uv_request" {
+                handle_incoming_usb_message(&emitter_line, topic, payload);
+            }
+        },
+        move |event| match event {
+            ble_transport::imp::BleEvent::Connected => {}
+            ble_transport::imp::BleEvent::Secure(generation) => {
+                // Only send bind immediately when USB is idle; while physical USB owns
+                // the board, `ensure_ble_bind_when_usb_idle` self-heals once USB unplugs.
+                LAST_BLE_BIND_AT_MS.store(0, Ordering::Release);
+                if !usb_ev.status().connected {
+                    send_ble_bind_for_generation(&usb_ev, generation);
+                }
+            }
+            ble_transport::imp::BleEvent::Disconnected(old_generation) => {
+                LAST_BLE_BIND_AT_MS.store(0, Ordering::Release);
+                usb_ev.ble_disconnected(old_generation);
+                if !usb_ev.status().connected {
+                    let _ = emitter_ev.emit("usb-disconnected", ());
+                }
+            }
+            ble_transport::imp::BleEvent::PairingRemoved => {
+                eprintln!("[ble] peer removed pairing information; re-pairing required in macOS Bluetooth settings");
+            }
+        },
+    ));
+    let _ = BLE_TRANSPORT.set(transport.clone());
+    usb_manager.set_ble_backend(Arc::new(MacBleBackend(transport.clone())));
+    transport.start_central();
 }
 
 /// Query or set the board's master volume. Any uncertain result requires a
@@ -8654,6 +9024,8 @@ async fn usb_get_diagnostics(
 pub(crate) enum ConditionalKeyboardUpdate {
     Slot { slot: u8, set_chord: u16, expected_chord: u16 },
     Mode { set_enabled: bool, expected_enabled: bool },
+    Pair { confirm_pair_attempt: u32 },
+    PairWindow { pair_action: String },
 }
 
 fn verify_keyboard_update(reply: serde_json::Value, conditional: bool) -> Result<serde_json::Value, String> {
@@ -9326,21 +9698,22 @@ async fn usb_sync_appearance(
     expected_boot_id: Option<String>,
     request_id: Option<String>,
 ) -> Result<UsbSyncAppearanceResult, String> {
-    let status = usb_manager.status();
+    let status = usb_manager.link_status();
+    let is_ble = status.connected && status.transport == "ble";
     if expected_connection_id.as_ref().is_some_and(|id| !status.connected || *id != status.connection_id)
         || expected_boot_id.as_ref().is_some_and(|id| !status.connected || *id != status.boot_id)
     {
-        return Err("USB 设备连接已变化，请重新确认设备。".into());
+        return Err("设备连接已变化，请重新确认设备。".into());
     }
     let serial_scope = if status.connected && !audio_only.unwrap_or(false) {
-        let generation = status.connection_id.parse::<u64>().map_err(|_| "USB 尚未确认连接")?;
+        let generation = status.connection_id.parse::<u64>().map_err(|_| "设备尚未确认连接")?;
         Some((generation, status.capabilities["debugBootId"].as_str().unwrap_or_default().to_owned()))
     } else {
         None
     };
-    let native_usb_available = usb_serial::p4_native_usb_available();
+    let native_usb_available = !is_ble && usb_serial::p4_native_usb_available();
     if !status.connected && !native_usb_available {
-        return Err("USB 未连接，请先通过 USB 连接设备".to_string());
+        return Err("设备未连接，请先通过 USB 或蓝牙连接设备".to_string());
     }
     let requested_board_device_id = board_device_id.unwrap_or_default().trim().to_string();
     let expected_board_device_id = resolve_appearance_sync_board_device_id(
@@ -9365,6 +9738,9 @@ async fn usb_sync_appearance(
     // Explicit audio scope is dispatched BEFORE full profile inspection,
     // builtin video preparation, cached activation and Full/video capacity gates.
     if audio_only.unwrap_or(false) {
+        if is_ble {
+            return Err("蓝牙连接不支持独立音效更新，请通过 USB 或 Wi-Fi 同步。".into());
+        }
         if !matches!(sync_runtime, UsbAppearanceSyncRuntime::EspP4) {
             return Err("当前设备不支持独立音效更新，请升级设备固件；未自动同步完整形象。".into());
         }
@@ -9420,6 +9796,9 @@ async fn usb_sync_appearance(
     let use_device_builtin = appearance_id == "builtin-terrier"
         && appearance_dir == clips_dir
         && (!serial_connected || status.capabilities["appearance"]["builtinProtected"] == true);
+    if is_ble && !use_device_builtin && status.capabilities["bleAppearanceChunks"] != true {
+        return Err("当前固件不支持通过蓝牙同步形象资源，请使用 USB 连接或升级固件。".into());
+    }
     match sync_runtime {
         UsbAppearanceSyncRuntime::EspP4 => {
             if !use_device_builtin { usb_serial::inspect_prepared_p4_appearance(&appearance_dir)?; }
@@ -10449,9 +10828,9 @@ async fn install_clawpkg_over_usb(
     input: InstallClawpkgInput,
 ) -> Result<InstallClawpkgResult, String> {
     /* connection precondition */
-    let status = usb_manager.status();
+    let status = usb_manager.link_status();
     if !status.connected {
-        return Err("USB 未连接,请先通过 USB 连接设备".to_string());
+        return Err("设备未连接,请先通过 USB 或蓝牙连接设备".to_string());
     }
     if input.expected_board_device_id.as_deref().is_some_and(|id|id!=status.board_device_id){return Err("设备已切换，请重新确认安装目标".into());}
 
@@ -10865,8 +11244,8 @@ async fn list_device_widgets(
         return normalize_device_widget_inventory(&raw, "ssh", "linux", None);
     }
 
-    if transport != "usb" {
-        return Err("组件清单传输方式必须明确为 usb 或 ssh。".to_string());
+    if transport != "usb" && transport != "ble" {
+        return Err("组件清单传输方式必须明确为 usb、ble 或 ssh。".to_string());
     }
     if normalize_widget_ssh_host(&input.ssh_host)?.is_some() {
         return Err("USB 组件清单不能同时指定 SSH 主机。".to_string());
@@ -10875,9 +11254,9 @@ async fn list_device_widgets(
     if expected_board_device_id.is_empty() {
         return Err("USB 组件清单必须指定当前 boardDeviceId。".to_string());
     }
-    let status = usb_manager.status();
+    let status = usb_manager.link_status();
     if !status.connected {
-        return Err("USB 未连接，请先连接设备后再查询组件清单。".to_string());
+        return Err("设备未连接，请先连接设备后再查询组件清单。".to_string());
     }
     if status.board_device_id != expected_board_device_id {
         return Err(format!(
@@ -10974,8 +11353,8 @@ async fn remove_widget_from_device(
         });
     }
 
-    if transport != "usb" {
-        return Err("删除传输方式必须明确为 usb 或 ssh。".to_string());
+    if transport != "usb" && transport != "ble" {
+        return Err("删除传输方式必须明确为 usb、ble 或 ssh。".to_string());
     }
     if normalize_widget_ssh_host(&input.ssh_host)?.is_some() {
         return Err("USB 删除不能同时指定 SSH 主机。".to_string());
@@ -10984,9 +11363,9 @@ async fn remove_widget_from_device(
     if expected_board_device_id.is_empty() {
         return Err("USB 删除必须指定安装时的 boardDeviceId。".to_string());
     }
-    let status = usb_manager.status();
+    let status = usb_manager.link_status();
     if !status.connected {
-        return Err("USB 未连接，请先连接设备后再移除组件。".to_string());
+        return Err("设备未连接，请先连接设备后再移除组件。".to_string());
     }
     if status.board_device_id != expected_board_device_id {
         return Err(format!(
@@ -11215,11 +11594,21 @@ async fn stock_widget_add(app: tauri::AppHandle) -> Result<component_library::Co
         .await.map_err(|e| e.to_string())?
 }
 
-/// Return the latest published version of each formal local component.
+/// Run a community operation and optionally report received media bytes to its caller.
 #[tauri::command]
-async fn community_request(input: community::CommunityInput) -> Result<serde_json::Value, String> {
+async fn community_request(
+    webview: tauri::Webview,
+    input: community::CommunityInput,
+    progress: Option<tauri::ipc::JavaScriptChannelId>,
+) -> Result<serde_json::Value, String> {
     let home = get_home_dir()?;
-    tauri::async_runtime::spawn_blocking(move || community::execute(&home, input))
+    let channel = progress.map(|id| id.channel_on(webview));
+    tauri::async_runtime::spawn_blocking(move || {
+        let report = |received, total| {
+            if let Some(channel) = &channel { let _ = channel.send((received, total)); }
+        };
+        community::execute(&home, input, channel.as_ref().map(|_| &report as &dyn Fn(u64, Option<u64>)))
+    })
         .await.map_err(|_| "社区操作未完成，请刷新核对结果".to_string())?
 }
 
@@ -11385,6 +11774,8 @@ fn normalize_agent_id(value: &str) -> Option<String> {
         "copilot" | "copilot-cli" => Some("copilot-cli".to_string()),
         "gemini" | "gemini-cli" => Some("gemini-cli".to_string()),
         "cursor" | "cursor-agent" | "cursor agent" => Some("cursor-agent".to_string()),
+        id @ ("doubao-work" | "trae") => Some(id.to_string()),
+        "kiro" | "kiro-ide" | "kiro-cli" => Some("kiro".to_string()),
         _ => {
             if normalized.is_empty() {
                 None
@@ -11812,37 +12203,8 @@ fn usb_state_source_from_file_stem(raw_source: &str) -> String {
     normalize_agent_id(source).unwrap_or_else(|| source.to_string())
 }
 
-fn load_enabled_agents_filter_for_usb() -> std::collections::HashSet<String> {
-    if let Ok(config_path) = get_bridge_profile_path() {
-        if let Ok(Some(profile)) = read_bridge_profile(&config_path) {
-            let normalized = apply_bridge_profile_defaults(normalize_bridge_profile(profile));
-            return normalized
-                .enabled_agents
-                .into_iter()
-                .filter_map(|id| normalize_agent_id(&id))
-                .collect();
-        }
-    }
-    std::collections::HashSet::new()
-}
-
-fn load_selected_agent_for_usb() -> Option<String> {
-    get_bridge_profile_path()
-        .ok()
-        .and_then(|path| read_bridge_profile(&path).ok().flatten())
-        .map(|profile| apply_bridge_profile_defaults(normalize_bridge_profile(profile)))
-        .and_then(|profile| normalize_agent_id(&profile.selected_agent_id))
-}
-
-fn usb_source_allowed_by_follow(
-    source: &str,
-    selected_agent: &Option<String>,
-    enabled_agents: &HashSet<String>,
-) -> bool {
-    if let Some(selected) = selected_agent {
-        return source == selected;
-    }
-    source != "antigravity" && (enabled_agents.is_empty() || enabled_agents.contains(source))
+fn usb_source_allowed_by_follow(source: &str, selected_agent: &Option<String>) -> bool {
+    selected_agent.as_deref() == Some(source)
 }
 
 fn score_usb_state(state: &str) -> i32 {
@@ -11867,6 +12229,7 @@ fn score_usb_source(source: &str) -> i32 {
         "deepseek-harness" => 25,
         "claude-code" => 20,
         "cursor-agent" => 18,
+        "kiro" => 16,
         "mimocode" => 15,
         "workbuddy" => 15,
         "openclaw" => 10,
@@ -11909,6 +12272,9 @@ fn usb_source_display_name(source: &str) -> String {
         "hermes" => "Hermes Agent".to_string(),
         "antigravity" => "Antigravity".to_string(),
         "cursor" | "cursor-agent" | "cursor agent" => "Cursor".to_string(),
+        "doubao-work" => "豆包工作".into(),
+        "trae" => "TRAE".into(),
+        "kiro" | "kiro-ide" | "kiro-cli" => "Kiro".to_string(),
         other if !other.is_empty() => other.to_string(),
         _ => "桌宠".to_string(),
     }
@@ -11983,8 +12349,8 @@ fn pick_best_bridge_state(exclude_speaking:bool, allows:impl Fn(&str,&serde_json
         .map(PathBuf::from)
         .unwrap_or_else(|_| env::temp_dir());
     let state_dir = tmp.join("pet-manager-bridge-state");
-    let enabled_agents = load_enabled_agents_filter_for_usb();
-    let selected_agent = load_selected_agent_for_usb();
+    let selected_agent = normalize_agent_id(&resolve_usb_inject_agent_id());
+    selected_agent.as_ref()?;
     let now_ms = current_timestamp_ms();
     let paths = recent_bridge_json_paths(&state_dir, now_ms);
 
@@ -12000,7 +12366,7 @@ fn pick_best_bridge_state(exclude_speaking:bool, allows:impl Fn(&str,&serde_json
             None => continue,
         };
         let source = usb_state_source_from_file_stem(raw_source);
-        if !usb_source_allowed_by_follow(&source, &selected_agent, &enabled_agents) {
+        if !usb_source_allowed_by_follow(&source, &selected_agent) {
             continue;
         }
 
@@ -12118,11 +12484,14 @@ fn pick_usb_bridge_state_for_source(
 }
 
 fn replay_usb_active_state(usb_manager: &usb_serial::UsbSerialManager, owner: &usb_serial::UsbConnectionStatus, generation: u64) -> Result<(), String> {
-    if !usb_replay::same_connection(&usb_manager.status(), owner) {
+    if !usb_replay::same_connection(&usb_manager.link_status(), owner) {
         return Ok(());
     }
     let board_device_id = &owner.board_device_id;
+    let selected_agent = resolve_usb_inject_agent_id();
+    if selected_agent.is_empty() { return Ok(()); }
     let cached = usb_replay::load(owner).filter(|(source, payload)|
+        source == &selected_agent &&
         (!owner.runtime.eq_ignore_ascii_case("esp-p4")
             || usb_manager.session_follow_target_is_current(board_device_id, &owner.connection_id, source))
             && usb_session_binding_allows(board_device_id, source, payload));
@@ -12168,7 +12537,7 @@ fn replay_usb_active_state(usb_manager: &usb_serial::UsbSerialManager, owner: &u
 fn forward_current_state_after_usb_connect(
     usb_manager: &usb_serial::UsbSerialManager,
 ) -> Result<(), String> {
-    let status = usb_manager.status();
+    let status = usb_manager.link_status();
     if !status.connected || status.board_device_id.trim().is_empty() {
         return Ok(());
     }
@@ -12200,7 +12569,6 @@ fn forward_usb_speech_updates(
     speech_dir: &Path,
     board_device_id: &str,
     selected_agent: &Option<String>,
-    enabled_agents: &std::collections::HashSet<String>,
     last_speech_signatures: &mut std::collections::HashMap<String, String>,
     now_ms: u64,
 ) {
@@ -12210,7 +12578,7 @@ fn forward_usb_speech_updates(
             Some(stem) => usb_state_source_from_file_stem(stem),
             None => continue,
         };
-        if !usb_source_allowed_by_follow(&source, selected_agent, enabled_agents) {
+        if !usb_source_allowed_by_follow(&source, selected_agent) {
             continue;
         }
         seen_sources.insert(source.clone());
@@ -12266,12 +12634,13 @@ fn start_usb_host_heartbeat(usb_manager: usb_serial::UsbSerialManager) {
         loop {
             thread::sleep(Duration::from_secs(2));
             retire_changed_device_voice_transport(&usb_manager);
-            let status = usb_manager.status();
+            let status = usb_manager.link_status();
+            let is_usb = status.transport == "usb";
             if status.connection_id != generation {
                 generation = status.connection_id;
                 fail_streak = 0;
             }
-            if !status.connected || usb_manager.board_wedged() {
+            if !status.connected || (is_usb && usb_manager.board_wedged()) {
                 fail_streak = 0;
                 continue;
             }
@@ -12283,18 +12652,21 @@ fn start_usb_host_heartbeat(usb_manager: usb_serial::UsbSerialManager) {
                     fail_streak = 0;
                 }
                 Err(error) => {
+                    // Rejected operations (e.g. an exclusive transfer) are not failed serial writes.
+                    if !error.starts_with("Live serial write failed:") {
+                        fail_streak = 0;
+                        continue;
+                    }
                     fail_streak += 1;
                     // Wedge detection: repeated write failures combined with a
                     // fully silent RX path mean the board (or its UART bridge)
-                    // is deadlocked. Stop touching the port; the reader will
-                    // retire the dead connection and auto-reconnect reopens it.
+                    // is silent. A driver returning only timeouts may never end its reader.
                     let rx_age_ms =
                         current_timestamp_ms().saturating_sub(usb_manager.last_rx_activity_ms());
-                    if fail_streak >= 5 && rx_age_ms >= 30_000
-                        && usb_manager.status().connection_id == generation {
-                        usb_manager.mark_board_wedged();
+                    if is_usb && fail_streak >= 5 && rx_age_ms >= 30_000
+                        && usb_manager.retire_silent_heartbeat_generation(&generation, 30_000) {
                         eprintln!(
-                            "[usb-heartbeat] board wedged: {} consecutive failed heartbeats, RX silent {}ms; writes stopped, re-plug USB to recover",
+                            "[usb-heartbeat] board wedged: {} consecutive failed heartbeats, RX silent {}ms; retired connection for rescan",
                             fail_streak, rx_age_ms
                         );
                     } else {
@@ -12330,14 +12702,17 @@ fn start_usb_state_forwarder(usb_manager: usb_serial::UsbSerialManager) {
         let mut last_ssh_fallback_signature = String::new();
         let mut last_ssh_fallback_attempt_ms: u64 = 0;
         let mut last_ssh_fallback_error_ms: u64 = 0;
-        let mut was_usb_connected = false;
+        let mut last_connection_id = String::new();
         loop {
             thread::sleep(Duration::from_millis(800));
 
             let now_ms = current_timestamp_ms();
-            let status = usb_manager.status();
+            #[cfg(target_os = "macos")]
+            ensure_ble_bind_when_usb_idle(&usb_manager, now_ms);
+
+            let status = usb_manager.link_status();
             if !status.connected {
-                if was_usb_connected {
+                if !last_connection_id.is_empty() {
                     last_source_signatures.clear();
                     last_speech_signatures.clear();
                     last_active_signature.clear();
@@ -12346,8 +12721,8 @@ fn start_usb_state_forwarder(usb_manager: usb_serial::UsbSerialManager) {
                     last_disabled_filter_signature.clear();
                     last_ssh_fallback_signature.clear();
                     last_ssh_fallback_attempt_ms = 0;
+                    last_connection_id.clear();
                 }
-                was_usb_connected = false;
                 if let Some((source, payload)) = pick_best_usb_bridge_state(true, "")
                     .or_else(|| pick_best_usb_bridge_state(false, ""))
                 {
@@ -12382,7 +12757,7 @@ fn start_usb_state_forwarder(usb_manager: usb_serial::UsbSerialManager) {
                 }
                 continue;
             }
-            if !was_usb_connected {
+            if last_connection_id != status.connection_id {
                 last_source_signatures.clear();
                 last_speech_signatures.clear();
                 last_active_signature.clear();
@@ -12391,7 +12766,7 @@ fn start_usb_state_forwarder(usb_manager: usb_serial::UsbSerialManager) {
                 last_disabled_filter_signature.clear();
                 last_ssh_fallback_signature.clear();
                 last_ssh_fallback_attempt_ms = 0;
-                was_usb_connected = true;
+                last_connection_id = status.connection_id.clone();
             }
 
             if now_ms.saturating_sub(last_enabled_refresh_ms) > 2500 {
@@ -12459,7 +12834,6 @@ fn start_usb_state_forwarder(usb_manager: usb_serial::UsbSerialManager) {
                 &speech_dir,
                 &status.board_device_id,
                 &selected_agent,
-                &enabled_agents,
                 &mut last_speech_signatures,
                 now_ms,
             );
@@ -12485,7 +12859,7 @@ fn start_usb_state_forwarder(usb_manager: usb_serial::UsbSerialManager) {
                     None => continue,
                 };
                 let source = usb_state_source_from_file_stem(raw_source);
-                if !usb_source_allowed_by_follow(&source, &selected_agent, &enabled_agents) {
+                if !usb_source_allowed_by_follow(&source, &selected_agent) {
                     continue;
                 }
                 let content = match fs::read_to_string(&path) {
@@ -12708,9 +13082,16 @@ fn usb_auto_retry_delay(failure_count: u32) -> Duration {
     Duration::from_secs(seconds)
 }
 
-fn prioritize_usb_port(devices: &mut [usb_serial::UsbDeviceInfo], preferred_port: Option<&str>) {
+fn prioritize_usb_port(
+    devices: &mut [usb_serial::UsbDeviceInfo],
+    preferred_port: Option<&str>,
+    failed: &HashMap<String, (u32, Instant)>,
+) {
     // A port name is only a scheduling hint. Every candidate must still complete the handshake.
-    devices.sort_by_key(|device| !preferred_port.is_some_and(|port| device.port_name.eq_ignore_ascii_case(port)));
+    devices.sort_by_key(|device| (
+        failed.get(&usb_auto_probe_key(device)).map(|(_, due)| *due),
+        !preferred_port.is_some_and(|port| device.port_name.eq_ignore_ascii_case(port)),
+    ));
 }
 
 /// Background thread: auto-connect USB serial on startup and reconnect on disconnect.
@@ -12719,32 +13100,45 @@ fn start_usb_auto_connect(usb_manager: usb_serial::UsbSerialManager, app_handle:
         let mut failed_probes: HashMap<String, (u32, Instant)> = HashMap::new();
         let mut preferred_port = load_device_bindings().unwrap_or_default().iter().rev()
             .find_map(|binding| binding.wifi_ssid.strip_prefix("USB(")?.strip_suffix(')').map(str::to_owned));
+        let mut was_connected = false;
         // Wait for app to initialize
         thread::sleep(Duration::from_secs(2));
         loop {
             let status = usb_manager.status();
             if !status.connected {
-                let mut devices = usb_manager.scan_devices();
-                prioritize_usb_port(&mut devices, preferred_port.as_deref());
+                let Ok(mut devices) = usb_manager.try_scan_devices() else {
+                    set_usb_scan_state("scanFailed");
+                    thread::sleep(Duration::from_secs(3));
+                    continue;
+                };
+                if was_connected {
+                    // A failed USB bridge can remain enumerated at the old path.
+                    if let Some(previous) = devices.iter().find(|dev| Some(dev.port_name.as_str()) == preferred_port.as_deref()) {
+                        failed_probes.entry(usb_auto_probe_key(previous)).or_insert((0, Instant::now()));
+                    }
+                    was_connected = false;
+                }
+                prioritize_usb_port(&mut devices, preferred_port.as_deref(), &failed_probes);
                 let present_keys: HashSet<String> =
                     devices.iter().map(usb_auto_probe_key).collect();
                 failed_probes.retain(|key, _| present_keys.contains(key));
+                if devices.is_empty() { set_usb_scan_state("missing"); }
                 for dev in devices {
                     let probe_key = usb_auto_probe_key(&dev);
-                    if failed_probes
-                        .get(&probe_key)
-                        .is_some_and(|(_, retry_at)| Instant::now() < *retry_at)
-                    {
+                    if failed_probes.get(&probe_key).is_some_and(|(_, due)| Instant::now() < *due) {
                         continue;
                     }
+                    if !failed_probes.contains_key(&probe_key) { set_usb_scan_state("probing"); }
                     let port_name = dev.port_name.clone();
                     let emitter = app_handle.clone();
                     let result = usb_manager.connect_for_auto(&port_name, move |topic, payload| {
                         handle_incoming_usb_message(&emitter, topic, payload);
                     });
                     match result {
-                        Ok(false) => break,
+                        Ok(false) => { set_usb_scan_state("deferred"); break; }
                         Ok(true) => {
+                            set_usb_scan_state("scanning");
+                            was_connected = true;
                             preferred_port = Some(port_name.clone());
                             failed_probes.remove(&probe_key);
                             program_autostart::native::connected(&usb_manager);
@@ -12780,14 +13174,18 @@ fn start_usb_auto_connect(usb_manager: usb_serial::UsbSerialManager, app_handle:
                             failed_probes
                                 .insert(probe_key, (failure_count, Instant::now() + retry_delay));
                             eprintln!("[usb-auto] rejected {}: {}", port_name, e);
-                            // connect_for_auto retires its own previous generation
-                            // under connect_guard before probing and cannot return
-                            // Err after publishing a connection. A later unscoped
-                            // disconnect could retire a fresh manual connection.
+                            set_usb_scan_state(if e.contains("quarantin") || e.contains("journal") {
+                                "deferred"
+                            } else if e.starts_with("failed to open ") {
+                                "openFailed"
+                            } else { "unresponsive" });
+                            // Re-enumerate on the next pass instead of probing stale names.
+                            break;
                         }
                     }
                 }
             } else if !status.port_name.is_empty() && !status.board_device_id.is_empty() {
+                was_connected = true;
                 preferred_port = Some(status.port_name);
             }
             thread::sleep(Duration::from_secs(3));
@@ -12858,6 +13256,11 @@ pub fn run() {
                 return Ok(());
             }
             owns_runtime_at_setup.store(true, Ordering::Release);
+            #[cfg(target_os = "macos")]
+            if let Some(board) = desktop_ble_target() {
+                start_ble_transport(app.handle().clone(), usb_for_auto.clone());
+                if let Some(link) = BLE_TRANSPORT.get() { link.set_target(Some(board)); }
+            }
             let authoring_app = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 if let Err(error) = prepare_petui_authoring(authoring_app).await {
@@ -12900,7 +13303,7 @@ pub fn run() {
                 _=>program_autostart::ProgramAutostartState::unavailable(),
             };
             app.manage(autostart);
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             volcengine_asr::configure_storage_dir(app.path().app_data_dir()?)
                 .map_err(std::io::Error::other)?;
             voice_chat_settings::configure_storage_dir(app.path().app_data_dir()?)
@@ -13119,6 +13522,7 @@ pub fn run() {
             frontend_startup_generation,
             frontend_startup_ready,
             usb_get_button_config,
+            desktop_ble_setting,
             usb_bluetooth_keyboard_config,
             usb_reset_input_config,
             usb_reboot_device,
@@ -13333,7 +13737,7 @@ fn normalize_bridge_profile(mut profile: BridgeProfileFile) -> BridgeProfileFile
         .filter_map(|id| normalize_agent_id(&id))
         .collect();
     let mut seen = std::collections::HashSet::new();
-    profile.enabled_agents.retain(|agent| seen.insert(agent.clone()));
+    profile.enabled_agents.retain(|agent| agent_available_on_host(agent) && seen.insert(agent.clone()));
     // Step 2 (from feat/agent-session-bus): voice agent promotion logic.
     // We deliberately do NOT derive selected_agent_id from pet_channel_id
     // anymore. pet_channel_id is the legacy board-side MQTT routing slot, and
@@ -13343,7 +13747,8 @@ fn normalize_bridge_profile(mut profile: BridgeProfileFile) -> BridgeProfileFile
     // Empty selected_agent_id means "user hasn't explicitly chosen"; the
     // frontend's auto-pick path takes it from there based on what's actually
     // detected on this machine.
-    profile.selected_agent_id = normalize_agent_id(&profile.selected_agent_id).unwrap_or_default();
+    profile.selected_agent_id = normalize_agent_id(&profile.selected_agent_id)
+        .filter(|id| agent_available_on_host(id)).unwrap_or_default();
 
     if profile.selected_agent_id.is_empty() {
         profile.enabled_agents.retain(|agent| agent != "antigravity");
@@ -13454,6 +13859,8 @@ fn selected_agent_to_channel_id(value: &str) -> String {
         "hermes" => "hermes".to_string(),
         "antigravity" => "antigravity".to_string(),
         "cursor-agent" => "cursor-agent".to_string(),
+        id @ ("doubao-work" | "trae") => id.to_string(),
+        "kiro" | "kiro-ide" | "kiro-cli" => "kiro".to_string(),
         _ => DEFAULT_PET_CHANNEL_ID.to_string(),
     }
 }
@@ -13470,6 +13877,8 @@ fn normalize_pet_channel_id(value: String) -> String {
         "hermes" => "hermes".to_string(),
         "antigravity" => "antigravity".to_string(),
         "cursor" | "cursor-agent" | "cursor agent" => "cursor-agent".to_string(),
+        id @ ("doubao-work" | "trae") => id.to_string(),
+        "kiro" | "kiro-ide" | "kiro-cli" => "kiro".to_string(),
         _ => DEFAULT_PET_CHANNEL_ID.to_string(),
     }
 }
@@ -14810,12 +15219,10 @@ fn process_exists(pid: u32) -> bool {
 
 #[cfg(unix)]
 fn process_exists_platform(pid: u32) -> bool {
-    command_for_host("kill")
-        .arg("-0")
-        .arg(pid.to_string())
-        .status()
-        .map(|status| status.success())
-        .unwrap_or(false)
+    let Ok(pid) = libc::pid_t::try_from(pid) else { return false };
+    if pid <= 0 { return false; }
+    // Signal zero only queries this positive PID. EPERM still means it exists.
+    unsafe { libc::kill(pid, 0) == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM) }
 }
 
 // Query the process handle directly. Spawning `tasklist` costs ~300 ms per
@@ -15321,6 +15728,35 @@ mod tests {
     }
 
     #[test]
+    fn kiro_channel_uses_the_hook_id_and_stays_state_only() {
+        assert_eq!(normalize_agent_id("Kiro").as_deref(), Some("kiro"));
+        assert_eq!(normalize_agent_id("kiro-cli").as_deref(), Some("kiro"));
+        assert_eq!(selected_agent_to_channel_id("kiro"), "kiro");
+        assert_eq!(normalize_pet_channel_id("Kiro".into()), "kiro");
+        assert_eq!(usb_source_display_name("kiro"), "Kiro");
+        assert_eq!(usb_state_source_from_file_stem("kiro--session-abc"), "kiro");
+        assert!(KNOWN_USB_STATE_SOURCES.contains(&"kiro"));
+        assert!(!agent_uses_visible_composer("kiro"));
+        for macos in [false, true] { assert!(device_voice_platform_block_reason("kiro", macos).is_some()); }
+        let (detected, ready, status, _) = classify_kiro_detection(false, false);
+        assert!(!detected);
+        assert!(!ready);
+        assert_eq!(status, "not_found");
+        let (detected, ready, status, detail) = classify_kiro_detection(true, false);
+        assert!(detected);
+        assert!(!ready);
+        assert_eq!(status, "needs_hook");
+        assert!(detail.contains("~/.kiro/hooks"));
+        let (detected, ready, status, _) = classify_kiro_detection(true, true);
+        assert!(detected);
+        assert!(ready);
+        assert_eq!(status, "ready");
+        let detected = detect_kiro();
+        assert_eq!(detected.id, "kiro");
+        assert_eq!(detected.label, "Kiro");
+    }
+
+    #[test]
     fn cursor_agent_uses_the_hook_id_and_cli_inject_path() {
         assert_eq!(normalize_agent_id("Cursor").as_deref(), Some("cursor-agent"));
         assert_eq!(normalize_agent_id("cursor-agent").as_deref(), Some("cursor-agent"));
@@ -15422,17 +15858,12 @@ mod tests {
         assert!(dsh_score > score_usb_source("claude-code"));
         assert!(dsh_score > score_usb_source("openclaw"));
 
-        let enabled = HashSet::from([
-            "deepseek-harness".to_string(),
-            "codex".to_string(),
-        ]);
         let selected = Some("deepseek-harness".to_string());
         assert!(usb_source_allowed_by_follow(
             "deepseek-harness",
-            &selected,
-            &enabled
+            &selected
         ));
-        assert!(!usb_source_allowed_by_follow("codex", &selected, &enabled));
+        assert!(!usb_source_allowed_by_follow("codex", &selected));
     }
 
     #[test]
@@ -16466,15 +16897,14 @@ mod tests {
 
     #[test]
     fn usb_source_allowed_by_follow_prefers_selected_agent() {
-        let enabled = HashSet::from(["codex".to_string(), "claude-code".to_string()]);
         let selected = Some("claude-code".to_string());
+        assert!(!usb_source_allowed_by_follow("codex", &None));
 
         assert!(usb_source_allowed_by_follow(
             "claude-code",
-            &selected,
-            &enabled
+            &selected
         ));
-        assert!(!usb_source_allowed_by_follow("codex", &selected, &enabled));
+        assert!(!usb_source_allowed_by_follow("codex", &selected));
     }
 
     #[test]
@@ -16485,15 +16915,15 @@ mod tests {
             ..BridgeProfileFile::default()
         });
         assert!(fallback.selected_agent_id.is_empty());
-        assert!(!usb_source_allowed_by_follow("antigravity", &None, &enabled));
+        assert!(!usb_source_allowed_by_follow("antigravity", &None));
 
         let selected = Some("antigravity".to_string());
-        assert!(usb_source_allowed_by_follow("antigravity", &selected, &enabled));
-        assert!(!usb_source_allowed_by_follow("codex", &selected, &enabled));
+        assert!(usb_source_allowed_by_follow("antigravity", &selected));
+        assert!(!usb_source_allowed_by_follow("codex", &selected));
 
         let next = Some("codex".to_string());
-        assert!(usb_source_allowed_by_follow("codex", &next, &enabled));
-        assert!(!usb_source_allowed_by_follow("antigravity", &next, &enabled));
+        assert!(usb_source_allowed_by_follow("codex", &next));
+        assert!(!usb_source_allowed_by_follow("antigravity", &next));
         assert!(require_detected_follow_target("codex").is_ok());
         assert!(agent_uses_visible_composer("antigravity"));
         assert!(should_use_current_visible_session(false, false, "antigravity"));
@@ -16668,8 +17098,8 @@ mod tests {
     #[test]
     fn linux_audio_start_keeps_an_explicit_lan_address() {
         assert_eq!(
-            resolve_audio_bridge_pc_ip("start", Some("192.0.2.25".to_string()), true).unwrap(),
-            Some("192.0.2.25".to_string())
+            resolve_audio_bridge_pc_ip("start", Some("192.168.1.25".to_string()), true).unwrap(),
+            Some("192.168.1.25".to_string())
         );
     }
 
@@ -16830,9 +17260,12 @@ mod tests {
                 "cursor-agent".to_string(),
                 "deepseek-harness".to_string(),
                 "devin".to_string(),
+                "doubao-work".to_string(),
                 "hermes".to_string(),
+                "kiro".to_string(),
                 "mimocode".to_string(),
                 "openclaw".to_string(),
+                "trae".to_string(),
                 "workbuddy".to_string()
             ]
         );
@@ -17209,10 +17642,13 @@ mod tests {
             manufacturer: String::new(), product: String::new(),
         };
         let mut ports = [make("COM2"), make("COM3"), make("COM5")];
-        prioritize_usb_port(&mut ports, Some("com5"));
+        prioritize_usb_port(&mut ports, Some("com5"), &HashMap::new());
         assert_eq!(ports.each_ref().map(|p| p.port_name.as_str()), ["COM5", "COM2", "COM3"]);
-        prioritize_usb_port(&mut ports, Some("unplugged"));
+        prioritize_usb_port(&mut ports, Some("unplugged"), &HashMap::new());
         assert_eq!(ports.each_ref().map(|p| p.port_name.as_str()), ["COM5", "COM2", "COM3"]);
+        let failed = HashMap::from([(usb_auto_probe_key(&ports[0]), (1, Instant::now()))]);
+        prioritize_usb_port(&mut ports, Some("COM5"), &failed);
+        assert_eq!(ports.each_ref().map(|p| p.port_name.as_str()), ["COM2", "COM3", "COM5"]);
     }
 
     #[test]

@@ -5,14 +5,14 @@
  * [Sync] If this file changes, update pc/.folder.md.
  */
 
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 use serde_json::json;
 use serde_json::Value;
 
 // Devin Desktop's Windows executable name has not been independently verified.
 pub const DEVIN_DESKTOP_EXE_NAME: &str = "devin.exe";
 
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 fn task_submission_mode(reply: &Value) -> Result<String, String> {
     match reply["submission"].as_str() {
         Some(mode @ ("send" | "queue" | "steer" | "enter")) => Ok(mode.into()),
@@ -31,6 +31,8 @@ pub fn diagnose_current_composer(agent_id: &str) -> Result<Value, String> {
             "codex" => macos::MacosAgent::Codex,
             "claude-code" => macos::MacosAgent::Claude,
             "workbuddy" => macos::MacosAgent::WorkBuddy,
+            "doubao-work" => macos::MacosAgent::DoubaoWork,
+            "trae" => macos::MacosAgent::Trae,
             "deepseek-harness" => macos::MacosAgent::DeepSeekHarness,
             _ => return Err("此 Agent 不支持 macOS 输入框定位检查".into()),
         };
@@ -74,6 +76,8 @@ const WINDOWS_COMPOSER_PROCESS_MEMORY_LIMIT_BYTES: usize = 512 * 1024 * 1024;
 fn composer_startup_timeout_message(agent: &str, stage: &str) -> String {
     let label = match agent {
         "workbuddy" => "WorkBuddy",
+        "doubao-work" => "豆包工作",
+        "trae" => "TRAE",
         "devin" => "Devin",
         "deepseek-harness" => "DeepSeek Harness",
         "claude" | "claude-code" => "Claude",
@@ -256,13 +260,13 @@ impl crate::device_voice_lifecycle::OwnedProcessTree for WindowsComposerProcess 
 }
 
 /// This error is returned only before any native worker/child exists.
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 pub struct ComposerNoWriterError(String);
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 impl From<String> for ComposerNoWriterError { fn from(error: String) -> Self { Self(error) } }
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 impl From<&str> for ComposerNoWriterError { fn from(error: &str) -> Self { Self(error.to_owned()) } }
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 impl ComposerNoWriterError { pub fn into_message(self) -> String { self.0 } }
 
 #[cfg(windows)]
@@ -525,14 +529,14 @@ impl CodexComposerSubmission {
     }
 }
 
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 struct ComposerCommand {
     payload: Value,
     started: Option<std::sync::mpsc::Sender<()>>,
     response: Option<std::sync::mpsc::Sender<Result<Value, String>>>,
 }
 
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 fn composer_command_kind(command: &ComposerCommand) -> &str {
     command
         .payload
@@ -541,7 +545,7 @@ fn composer_command_kind(command: &ComposerCommand) -> &str {
         .unwrap_or("")
 }
 
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 fn receive_latest_composer_command(
     receiver: &std::sync::mpsc::Receiver<ComposerCommand>,
     pending: &mut Option<ComposerCommand>,
@@ -567,22 +571,22 @@ fn receive_latest_composer_command(
     Some(command)
 }
 
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 fn composer_command_failure_is_fatal(command: &ComposerCommand) -> bool {
     composer_command_kind(command) == "begin"
 }
 
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 pub struct CodexComposerBridge {
     sender: std::sync::mpsc::Sender<ComposerCommand>,
     failed: std::sync::Arc<std::sync::atomic::AtomicBool>,
     closed: std::sync::Arc<std::sync::atomic::AtomicBool>,
     release_result: std::sync::Mutex<Option<Result<(), String>>>,
-    #[cfg(any(windows, target_os = "macos"))]
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     termination: Option<crate::device_voice_lifecycle::WriterTermination>,
 }
 
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 impl CodexComposerBridge {
     pub fn start_current_task() -> Result<Self, String> {
         Self::start_current_task_for("codex")
@@ -590,8 +594,10 @@ impl CodexComposerBridge {
     pub fn start_current_task_for(agent_id: &str) -> Result<Self, String> {
         if !matches!(agent_id,"codex"|"workbuddy"|"deepseek-harness") {return Err("Unsupported desktop task adapter".into());}
         #[cfg(target_os = "macos")]
-        let agent = match agent_id { "workbuddy" => macos::MacosAgent::WorkBuddy, "deepseek-harness" => macos::MacosAgent::DeepSeekHarness, _ => macos::MacosAgent::Codex };
-        #[cfg(windows)]
+        let agent = match agent_id { "workbuddy" => macos::MacosAgent::WorkBuddy,
+            "doubao-work" => macos::MacosAgent::DoubaoWork,
+            "trae" => macos::MacosAgent::Trae, "deepseek-harness" => macos::MacosAgent::DeepSeekHarness, _ => macos::MacosAgent::Codex };
+        #[cfg(any(windows, target_os = "linux"))]
         let agent = agent_id;
         Self::start_with_purpose(agent, "", "", "", "", "current_task", |_| {})
     }
@@ -657,7 +663,7 @@ impl CodexComposerBridge {
     /// Closing without cancellation must never erase the previous voice segment.
     pub fn preserve_draft(&self) -> Result<(), String> {
         if self.termination.is_some() { return self.preserve_macos_draft(); }
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         { return Err("native worker owner is unavailable".into()); }
         #[cfg(windows)]
         {
@@ -683,7 +689,7 @@ impl CodexComposerBridge {
             }
     }
 
-    #[cfg(any(windows, target_os = "macos"))]
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     pub(crate) fn writer_termination_proof(&self) -> Result<Option<crate::device_voice_lifecycle::WriterTerminationProof>, String> {
         match self.termination.as_ref() {
             Some(worker) => worker.observe(),
@@ -699,7 +705,7 @@ impl CodexComposerBridge {
         }
     }
 
-    #[cfg(any(windows, target_os = "macos"))]
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     fn preserve_macos_draft(&self) -> Result<(), String> {
         use std::sync::atomic::Ordering;
         let mut cached = self.release_result.lock()
@@ -732,10 +738,10 @@ impl CodexComposerBridge {
             // This ACK is distinct from terminal quiescence. Once the worker
             // stops, its actual join also covers a lost business/release ACK.
             let grace = deadline.saturating_duration_since(std::time::Instant::now());
-            #[cfg(windows)] let grace = grace.min(std::time::Duration::from_secs(4));
+            #[cfg(any(windows, target_os = "linux"))] let grace = grace.min(std::time::Duration::from_secs(4));
             let _ = rx.recv_timeout(grace);
         }
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         if let Some(worker) = self.termination.as_ref() { worker.terminate_process()?; }
         let result = loop {
             if self.writer_termination_proof()?.is_some() { break Ok(()); }
@@ -765,6 +771,8 @@ impl CodexComposerBridge {
             "codex" => &["chatgpt.exe", "codex.exe"],
             "claude-code" => &["claude.exe"],
             "workbuddy" => &["workbuddy.exe"],
+            "doubao-work" => &["doubaowork.exe"],
+            "trae" => &["trae.exe", "trae cn.exe"],
             "devin" => &[DEVIN_DESKTOP_EXE_NAME],
             "deepseek-harness" => &["deepseek harness.exe"],
             _ => return false,
@@ -810,6 +818,8 @@ impl CodexComposerBridge {
             "codex" => "codex",
             "claude-code" => "claude",
             "workbuddy" => "workbuddy",
+            "trae" => "trae",
+            "doubao-work" => "doubao-work",
             "devin" => "devin",
             "deepseek-harness" => "deepseek-harness",
             _ => {
@@ -826,7 +836,7 @@ impl CodexComposerBridge {
         callback: impl Fn(CodexComposerEvent) + Send + Sync + 'static,
     ) -> Result<RetainedComposerStartup, ComposerNoWriterError> {
         let agent=match agent_id.trim() {
-            "codex"=>"codex", "claude-code"=>"claude", "workbuddy"=>"workbuddy", "devin"=>"devin", "deepseek-harness"=>"deepseek-harness",
+            "codex"=>"codex", "claude-code"=>"claude", "workbuddy"=>"workbuddy", "trae"=>"trae", "doubao-work"=>"doubao-work", "devin"=>"devin", "deepseek-harness"=>"deepseek-harness",
             _=>return Err("Unsupported current visible composer".to_string().into()),
         };
         Self::start_with_purpose_retained(agent,"","","","","current_voice",callback)
@@ -962,13 +972,15 @@ impl CodexComposerBridge {
         let session_id = session_id.trim();
         let deep_link = deep_link.trim();
         let session_title = session_title.trim();
-        if !matches!(agent, "codex" | "claude" | "workbuddy" | "devin" | "deepseek-harness") {
+        if !matches!(agent, "codex" | "claude" | "workbuddy" | "devin" | "deepseek-harness" | "doubao-work" | "trae") {
             return Err("visible composer agent is invalid".to_string().into());
         }
         let current_visible = matches!(purpose, "current_voice" | "current_task");
-        if matches!(agent, "workbuddy" | "devin" | "deepseek-harness") && !current_visible {
+        if matches!(agent, "workbuddy" | "devin" | "deepseek-harness" | "doubao-work" | "trae") && !current_visible {
             let label = match agent {
                 "workbuddy" => "WorkBuddy",
+        "doubao-work" => "豆包工作",
+        "trae" => "TRAE",
                 "devin" => "Devin",
                 _ => "DeepSeek Harness",
             };
@@ -3074,7 +3086,8 @@ function Get-NativeVoiceConversationAnchor($root, [string]$agent) {
     try {
       $type = $element.Current.ControlType.Id
       if ($type -ne [System.Windows.Automation.ControlType]::ListItem.Id -and
-          $type -ne [System.Windows.Automation.ControlType]::TreeItem.Id) { continue }
+          $type -ne [System.Windows.Automation.ControlType]::TreeItem.Id -and
+          $type -ne [System.Windows.Automation.ControlType]::TabItem.Id) { continue }
       if ($element.Current.IsOffscreen -or -not $element.Current.IsEnabled -or
           -not (Test-ComposerElementOwner $root $element)) { continue }
       $r = $element.Current.BoundingRectangle
@@ -3162,7 +3175,7 @@ function Assert-NativeVoiceOwnedDraft($state, [bool]$allowReacquire = $false) {
   $root = Get-BoundComposerRoot $state
   if (-not (Test-NativeVoiceEditorIdentity $state)) {
     if (-not $allowReacquire) { throw 'DESKTOP_TASK_TARGET_CHANGED' }
-    Reacquire-BoundComposer $state $null 150 # positive conversation witness required
+    Reacquire-BoundComposer $state $null 150
   }
   Assert-NativeVoiceComposer $state
   if ($state.ComposerRuntimeId -cne $state.NativeVoiceOwnedRuntimeId) {
@@ -3199,7 +3212,12 @@ function Append-ComposerVoiceText($state, [string]$text) {
   if ($state.CurrentVisible -and $null -eq $state.NativeVoiceAnchor -and -not $state.Composer.Current.HasKeyboardFocus) { throw 'DESKTOP_TASK_TARGET_CHANGED' }
   Focus-Composer $state
   Assert-NativeVoiceComposer $state
-  [void](Get-BoundComposerRoot $state)
+  $root = Get-BoundComposerRoot $state
+  if ($state.CurrentVisible -and $null -eq $state.NativeVoiceAnchor) {
+    # Some apps expose the selected conversation only after the editor gains focus.
+    $state.NativeVoiceAnchor = try { Get-NativeVoiceConversationAnchor $root $state.Agent } catch { $null }
+    Assert-NativeVoiceComposer $state
+  }
   $state.NativeVoiceText = $text
   $state.NativeVoiceAttempted = $true
   $state.WriteAttempted = $true
@@ -3412,6 +3430,10 @@ function Get-ComposerCandidates($root, $elements, [string[]]$allowedValues, [boo
     $typeId = $current.ControlType.Id
     $classHint = $className -match '(?i)(^|\s)(ProseMirror|tiptap)(\s|$)'
     $nameHint = $name -match '(?i)prompt|message|ask|write|输入|消息|提问'
+    if (($script:CurrentComposerAgent -eq 'trae' -and $className -notmatch 'chat-input-v[0-9]+-input-box-editable' -and $name -notmatch '^(Chat input|聊天输入框|对话输入框)$') -or
+        ($script:CurrentComposerAgent -eq 'doubao-work' -and -not $classHint -and $name -notmatch '(?i)输入消息|发消息或创建任务|message input')) {
+      Record-ComposerReject 'search'; continue
+    }
     $ariaRole = ''
     try { $ariaRole = [string](Get-ComposerProperty $element 30101) } catch {}
     if ($ariaRole -match '^(?i:searchbox)$') { Record-ComposerReject 'search';continue }
@@ -3642,13 +3664,13 @@ function Initialize-WorkBuddyAccessibility([IntPtr]$handle, [int]$ownerProcessId
 }
 
 function Test-CurrentElectronAgent([string]$agent) {
-  return @('workbuddy','devin','deepseek-harness') -contains $agent -or ($agent -eq 'codex' -and $script:NativeVoiceAppendOnly)
+  return @('workbuddy','devin','deepseek-harness','doubao-work','trae') -contains $agent -or ($agent -eq 'codex' -and $script:NativeVoiceAppendOnly)
 }
 
 function Get-WorkBuddyTarget([string[]]$allowedValues, [string]$agent = 'workbuddy') {
   Write-ComposerProgress 'resolve_window'
   $processName = if ($agent -eq 'deepseek-harness') { 'DeepSeek Harness' } elseif ($agent -eq 'codex') { 'ChatGPT' } elseif ($agent -eq 'devin') { 'Devin' } else { 'WorkBuddy' }
-  $processNames = if ($agent -eq 'codex') { @('ChatGPT','Codex') } else { @($processName) }
+  $processNames = if ($agent -eq 'trae') { @('Trae','Trae CN') } elseif ($agent -eq 'doubao-work') { @('DoubaoWork') } elseif ($agent -eq 'codex') { @('ChatGPT','Codex') } else { @($processName) }
   $windows = @(Get-Process -Name $processNames -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 })
   if ($agent -eq 'codex' -and $windows.Count -gt 1) { $windows = @($windows | Where-Object { [CodexVoiceNative]::IsForeground([IntPtr]$_.MainWindowHandle) }) }
   if ($windows.Count -ne 1) { throw '请保留唯一目标 Agent 主窗口并打开目标对话，再重新开始语音输入' }
@@ -3900,7 +3922,9 @@ function Get-BoundComposerRoot($state, [bool]$forReacquire = $false) {
 function Reacquire-BoundComposer($state, [string]$expectedValue, [int]$budgetMs = 150) {
   # Read-only recovery: never enumerate/activate another application window,
   # navigate to a conversation, click, type, or choose a latest session.
-  $root = Get-BoundComposerRoot $state $true
+  # Without a selected conversation witness, we may only refresh the same UIA element.
+  $sameEditorOnly = $state.NativeVoiceAppendOnly -and $state.CurrentVisible -and $null -eq $state.NativeVoiceAnchor
+  $root = Get-BoundComposerRoot $state (-not $sameEditorOnly)
   $elements = [System.Collections.Generic.List[object]]::new()
   $seen = @{}
   if ($state.NativeUia) {
@@ -3927,8 +3951,11 @@ function Reacquire-BoundComposer($state, [string]$expectedValue, [int]$budgetMs 
   $candidate = $matching[0]
   $runtimeId = Get-ElementRuntimeId $candidate.Element
   if (-not $runtimeId) { throw 'The replacement editor has no stable runtime identity' }
+  if ($sameEditorOnly -and $runtimeId -cne $state.ComposerRuntimeId) {
+    throw 'Visible conversation identity is unavailable; no submit or editor replacement was attempted; draft preserved'
+  }
   # Recheck conversation and actual draft after tree traversal, before adopting.
-  [void](Get-BoundComposerRoot $state $true)
+  [void](Get-BoundComposerRoot $state (-not $sameEditorOnly))
   $value = if ($state.NativeVoiceAppendOnly) { @((Get-NativeComposerInputPattern $candidate.Element), '') }
     else { Get-ComposerText $candidate.Element }
   if (-not $state.NativeVoiceAppendOnly -and [string]$value[1] -cne $expectedValue) { throw 'Visible draft changed during editor reacquisition' }
@@ -4859,7 +4886,7 @@ impl Drop for CodexComposerBridge {
 /// Own the already spawned native worker even when its read-only lookup failed.
 /// Readiness is not a release ACK; callers must store `bridge` in the existing
 /// writer barrier, close write admission on error, then obtain a real release.
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 pub struct RetainedComposerStartup {
     pub bridge: CodexComposerBridge,
     pub readiness: Result<(), String>,
@@ -4872,6 +4899,8 @@ impl CodexComposerBridge {
             "codex" => macos::MacosAgent::Codex,
             "claude-code" => macos::MacosAgent::Claude,
             "workbuddy" => macos::MacosAgent::WorkBuddy,
+            "doubao-work" => macos::MacosAgent::DoubaoWork,
+            "trae" => macos::MacosAgent::Trae,
             "deepseek-harness" => macos::MacosAgent::DeepSeekHarness,
             "antigravity" => macos::MacosAgent::Antigravity,
             _ => return false,
@@ -4885,6 +4914,8 @@ impl CodexComposerBridge {
             "codex" => macos::MacosAgent::Codex,
             "claude-code" => macos::MacosAgent::Claude,
             "workbuddy" => macos::MacosAgent::WorkBuddy,
+            "doubao-work" => macos::MacosAgent::DoubaoWork,
+            "trae" => macos::MacosAgent::Trae,
             "deepseek-harness" => macos::MacosAgent::DeepSeekHarness,
             "antigravity" => macos::MacosAgent::Antigravity,
             _ => return None,
@@ -4905,6 +4936,8 @@ impl CodexComposerBridge {
             "codex" => macos::MacosAgent::Codex,
             "claude-code" => macos::MacosAgent::Claude,
             "workbuddy" => macos::MacosAgent::WorkBuddy,
+            "doubao-work" => macos::MacosAgent::DoubaoWork,
+            "trae" => macos::MacosAgent::Trae,
             "deepseek-harness" => macos::MacosAgent::DeepSeekHarness,
             "antigravity" => macos::MacosAgent::Antigravity,
             _ => return false,
@@ -4928,6 +4961,8 @@ impl CodexComposerBridge {
             "codex" => macos::MacosAgent::Codex,
             "claude-code" => macos::MacosAgent::Claude,
             "workbuddy" => macos::MacosAgent::WorkBuddy,
+            "doubao-work" => macos::MacosAgent::DoubaoWork,
+            "trae" => macos::MacosAgent::Trae,
             "deepseek-harness" => macos::MacosAgent::DeepSeekHarness,
             "antigravity" => macos::MacosAgent::Antigravity,
             _ => {
@@ -4947,6 +4982,8 @@ impl CodexComposerBridge {
             "codex" => macos::MacosAgent::Codex,
             "claude-code" => macos::MacosAgent::Claude,
             "workbuddy" => macos::MacosAgent::WorkBuddy,
+            "doubao-work" => macos::MacosAgent::DoubaoWork,
+            "trae" => macos::MacosAgent::Trae,
             "deepseek-harness" => macos::MacosAgent::DeepSeekHarness,
             "antigravity" => macos::MacosAgent::Antigravity,
             _ => return Err("Unsupported current visible composer".into()),
@@ -5293,6 +5330,10 @@ impl CodexComposerBridge {
         Ok(RetainedComposerStartup { bridge, readiness })
     }
 
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+impl CodexComposerBridge {
     fn send(&self, payload: Value) -> Result<(), String> {
         use std::sync::atomic::Ordering;
         if self.closed.load(Ordering::SeqCst) {
@@ -5358,10 +5399,14 @@ impl Drop for CodexComposerBridge {
     }
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(target_os = "linux")]
+#[path = "codex_composer_linux.rs"]
+mod linux;
+
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 pub struct CodexComposerBridge;
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 impl CodexComposerBridge {
     pub fn start_current_task() -> Result<Self, String> {
         Err("当前系统不支持桌面任务派发".into())

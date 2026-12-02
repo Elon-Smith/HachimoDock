@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { LLM_PRESETS, MIMO_CONNECTIONS, DEFAULT_LLM_PROVIDER, selectLlmProvider, changeLlmEndpoint, describeLlmPreset } from "./lib/api-configuration.js";
+import { LLM_PRESETS, MIMO_CONNECTIONS, DEFAULT_LLM_PROVIDER, selectLlmProvider, changeLlmEndpoint, describeLlmPreset, searchGuideProviders } from "./lib/api-configuration.js";
 
 const srcDir = dirname(fileURLToPath(import.meta.url));
 const readSource = (file) => readFileSync(join(srcDir, file), "utf8");
@@ -203,4 +203,16 @@ test("MiMo only lists pay-as-you-go and China Token Plan with separate credentia
   assert.equal(token.llmApiKeyMasked, "old-token-plan");
   assert.equal(token.llmBaseUrl, MIMO_CONNECTIONS[1].baseUrl);
   assert.equal(selectLlmProvider(token, "mimo").llmApiKeyMasked, "old-payg");
+});
+
+test("web search setup links follow the selected source and fallback", () => {
+  assert.deepEqual(searchGuideProviders("doubao", "", "auto"), ["doubao"]);
+  assert.deepEqual(searchGuideProviders("doubao", "", "deepSeek"), ["deepseek"]);
+  assert.deepEqual(searchGuideProviders("doubao", "", "autoWithDeepSeek"), ["doubao", "deepseek"]);
+  assert.deepEqual(searchGuideProviders("mimo-token-plan-cn", "", "autoWithDeepSeek"), ["mimo", "deepseek"]);
+  assert.deepEqual(searchGuideProviders("deepseek", "", "autoWithDeepSeek"), ["deepseek"]);
+  assert.deepEqual(searchGuideProviders("custom", "https://api.deepseek.com/chat/completions/", "auto"), ["deepseek"]);
+  assert.deepEqual(searchGuideProviders("custom", "https://ark.cn-beijing.volces.com/api/v3", "auto"), ["doubao"]);
+  assert.deepEqual(searchGuideProviders("custom", "https://other.example/v1", "auto"), []);
+  assert.deepEqual(searchGuideProviders("custom", "https://other.example/v1", "autoWithDeepSeek"), ["deepseek"]);
 });

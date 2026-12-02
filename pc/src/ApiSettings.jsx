@@ -1,7 +1,7 @@
 import { secretInputProps } from "./lib/secret-input.js";
 /**
  * [Input] Shared avatar provider configs including persisted video parameters, native speech configuration and independent ASR/TTS probes, and optional return navigation.
- * [Output] Model settings with editable MiMo speech options, independent custom speech stages and per-stage test results.
+ * [Output] Model settings with a three-category overview, speech-stage tests, and provider-specific online search setup guidance.
  * [Pos] top-level page node in pc/src
  * [Sync] If this file changes, update this header and `pc/src/.folder.md`.
  */
@@ -21,6 +21,7 @@ import {
 import { hasMimoVoiceDescription, isMimoVoiceDesignModel, mimoVoicePresets } from "./lib/mimo-tts-voices.js";
 import { formatModelIssue } from "./lib/model-issue.js";
 import PageShell from "./shell/PageShell.jsx";
+import SettingsSectionLinks from "./shell/SettingsSectionLinks.jsx";
 import Card from "./shell/Card.jsx";
 
 import CustomSpeechSettings from "./CustomSpeechSettings.jsx";
@@ -47,6 +48,7 @@ import {
   DEFAULT_LLM_PROVIDER,
   describeLlmPreset,
   selectLlmProvider,
+  searchGuideProviders,
   changeLlmEndpoint,
   emitApiConfigurationUpdated,
   providerCredentialsConfigured,
@@ -84,6 +86,24 @@ function GuideLink({ href, children }) {
   </a>;
 }
 
+const SEARCH_GUIDES = {
+  doubao: {
+    text: "使用豆包检索前，请在火山方舟「应用组件库 → 应用组件」开通「联网内容插件」。",
+    label: "方舟联网内容插件开通说明",
+    href: "https://console.volcengine.com/ark/region:cn-beijing/docs/web-search",
+  },
+  mimo: {
+    text: "使用小米 MiMo 检索前，请在 MiMo 开放平台开通「联网服务插件」。",
+    label: "前往 MiMo 联网服务插件",
+    href: "https://platform.xiaomimimo.com/#/console/plugin",
+  },
+  deepseek: {
+    text: "使用 DeepSeek 检索需要 DeepSeek 官方 API Key。",
+    label: "DeepSeek 网页搜索指南",
+    href: "https://api-docs.deepseek.com/zh-cn/guides/search/",
+  },
+};
+
 const cleanEndpoint = url => (url || "").trim().replace(/\/+$/, "");
 function llmSnapshot(s) {
   return JSON.stringify([s.llmProvider, s.llmBaseUrl || "", s.llmModel || "", s.llmWebSearch !== false,
@@ -101,20 +121,13 @@ function savedSpeechProfiles(status) {
 }
 
 const MODEL_SECTIONS = [
-  ["speech", "语音识别与合成"],
-  ["dialogue", "对话大模型"],
-  ["avatar", "形象生成"],
-  ["network", "云服务网络"],
+  ["model-settings-speech", "语音识别与合成"],
+  ["model-settings-dialogue", "对话大模型"],
+  ["model-settings-avatar", "形象生成"],
 ];
-
-// Keep section headings clear of the sticky navigation and its surrounding shadow.
-const navigationOffset = nav => nav.getBoundingClientRect().height + 12;
 
 export default function ApiSettings({ onBack, configReadError = "", active = true }) {
   const usageHelp = useUsageHelp();
-  const navigationRef = useRef(null);
-  const clampedJump = useRef(null);
-  const [activeSection, setActiveSection] = useState("speech");
   const [savedVideoConfigs, setSavedVideoConfigs] = useState(loadVideoConfigs);
   const [videoConfigs, setVideoConfigs] = useState(() => Object.fromEntries(Object.entries(savedVideoConfigs)
     .map(([id, config]) => [id, { ...config, apiKey: "" }])));
@@ -179,39 +192,9 @@ export default function ApiSettings({ onBack, configReadError = "", active = tru
     llmMessage: "正在读取对话大模型配置…",
   });
   const mimo = mimoConnection(voiceChat.llmProvider);
+  const searchSources = searchGuideProviders(voiceChat.llmProvider, voiceChat.llmBaseUrl, voiceChat.llmSearchMode);
   const llmScope = voiceChat.llmProvider === "custom" ? "custom:" + cleanEndpoint(voiceChat.llmBaseUrl) : voiceChat.llmProvider;
   useEffect(() => setForgetScope(null), [llmScope]);
-  useEffect(() => {
-    if (!active) return undefined;
-    const nav = navigationRef.current;
-    const sections = MODEL_SECTIONS.map(([key]) => document.getElementById(`model-settings-${key}`));
-    const update = () => {
-      const root = document.scrollingElement;
-      const atBottom = root.scrollTop > 0 && root.scrollTop + root.clientHeight >= root.scrollHeight - 1;
-      if (atBottom) {
-        setActiveSection(clampedJump.current ?? MODEL_SECTIONS.at(-1)[0]);
-        return;
-      }
-      clampedJump.current = null;
-      const cutoff = navigationOffset(nav) + 1; // Allow fractional scroll coordinates.
-      let current = 0;
-      for (let i = 1; i < sections.length; i++) {
-        if (sections[i].getBoundingClientRect().top <= cutoff) current = i;
-      }
-      setActiveSection(MODEL_SECTIONS[current][0]);
-    };
-    const observer = new ResizeObserver(update);
-    [nav, nav.parentElement, ...sections].forEach(element => observer.observe(element));
-    window.addEventListener("scroll", update, { passive: true });
-    window.addEventListener("resize", update);
-    update();
-    return () => {
-      clampedJump.current = null;
-      observer.disconnect();
-      window.removeEventListener("scroll", update);
-      window.removeEventListener("resize", update);
-    };
-  }, [active]);
   const chatName = { doubao: "火山方舟", deepseek: "DeepSeek", mimo: "小米 MiMo", "mimo-token-plan-cn": "MiMo Token Plan", custom: "自定义" }[voiceChat.llmProvider];
   const speechBusy = asrState.pending || asrState.testing || asrState.loading
     || (asrProvider === "mimo" && (voiceChat.loading || !mimoFieldsKnown));
@@ -390,14 +373,17 @@ export default function ApiSettings({ onBack, configReadError = "", active = tru
     };
   }, []);
 
-  const configuredProviderCount = useMemo(
-    () => VIDEO_PROVIDERS.filter((provider) =>
+  const generationConfigured = useMemo(
+    () => VIDEO_PROVIDERS.some((provider) =>
       providerCredentialsConfigured(provider.id, savedVideoConfigs[provider.id]),
-    ).length,
+    ),
     [savedVideoConfigs],
   );
-  const configuredCount = configuredProviderCount + (savedStages.asr?.configured || savedStages.tts?.configured ? 1 : 0)
-    + (voiceChat.savedConfigured ? 1 : 0);
+  const asrConfigured = savedStages.asr?.configured === true;
+  const ttsConfigured = savedStages.tts?.configured === true;
+  const partialSpeech = savedStages.asr && savedStages.tts && asrConfigured !== ttsConfigured;
+  const configuredCount = [asrConfigured || ttsConfigured, voiceChat.savedConfigured, generationConfigured]
+    .filter(Boolean).length;
 
   const updateProvider = (providerId, patch) => {
     videoEdits.current[providerId] = (videoEdits.current[providerId] || 0) + 1;
@@ -591,8 +577,9 @@ export default function ApiSettings({ onBack, configReadError = "", active = tru
           <ShieldCheck size={22} />
         </div>
         <div className="api-settings__overview-copy">
-          <strong>{configReadError ? "形象生成配置暂时无法读取" : `${configuredCount} / ${VIDEO_PROVIDERS.length + 2} 项凭据已配置`}</strong>
+          <strong>{configReadError ? "形象生成配置暂时无法读取" : `${configuredCount} / ${MODEL_SECTIONS.length} 类服务已配置`}</strong>
           {configReadError && <span>{formatModelIssue("storage", "形象生成", configReadError)}</span>}
+          {partialSpeech && <span>语音服务目前仅配置了{asrConfigured ? "识别" : "合成"}。</span>}
           <span>按需配置即可：给 Agent 语音输入只需语音识别；和宠物聊天还需语音合成与对话大模型；生成形象需配置形象生成服务。</span>
         </div>
         <div className="api-settings__storage-note">
@@ -601,20 +588,7 @@ export default function ApiSettings({ onBack, configReadError = "", active = tru
         </div>
       </section>
 
-      <nav ref={navigationRef} className="settings-section-links" aria-label="跳至模型配置项目">
-        {MODEL_SECTIONS.map(([key, label]) =>
-          <button key={key} type="button" aria-current={activeSection === key ? "true" : undefined} onClick={() => {
-            const section = document.getElementById(`model-settings-${key}`);
-            section.focus({ preventScroll: true });
-            const distance = section.getBoundingClientRect().top - navigationOffset(navigationRef.current);
-            window.scrollBy({ top: distance, behavior: "instant" });
-            // A tall viewport can clamp several links to the same bottom position.
-            const root = document.scrollingElement;
-            clampedJump.current = root.scrollTop + root.clientHeight >= root.scrollHeight - 1 ? key : null;
-            setActiveSection(key);
-          }}>{label}</button>
-        )}
-      </nav>
+      <SettingsSectionLinks links={MODEL_SECTIONS} active={active} label="跳至模型配置项目" />
       <Card id="model-settings-speech"
         title="语音识别与合成"
         subtitle={asrProvider === "openai" ? "识别和合成各自保存。只配置其中一项即可使用该项服务。"
@@ -845,6 +819,12 @@ export default function ApiSettings({ onBack, configReadError = "", active = tru
               <option value="autoWithDeepSeek">自动 · DeepSeek 备用</option>
             </select>
           </label>
+          <div className="api-settings__guide">
+            {searchSources.map(source => <div key={source}>
+              {SEARCH_GUIDES[source].text} <GuideLink href={SEARCH_GUIDES[source].href}>{SEARCH_GUIDES[source].label}</GuideLink>
+            </div>)}
+            {!searchSources.length && "当前接口暂不支持直接联网检索。可选择「DeepSeek 搜索」并配置其官方 API Key。"}
+          </div>
           {(voiceChat.llmSearchMode !== "auto" || voiceChat.llmSearchConfigured) && <div>
             <label className="ui-field">
               <span>DeepSeek 搜索 API Key</span>

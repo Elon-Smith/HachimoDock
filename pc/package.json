@@ -1,7 +1,7 @@
 {
   "name": "pet-manager-client",
   "private": true,
-  "version": "0.1.265",
+  "version": "0.1.282",
   "author": "Yizheng Wang",
   "license": "SEE LICENSE IN ../LICENSE",
   "type": "module",
@@ -10,6 +10,7 @@
     "dev": "npm run prepare:desktop && tauri dev --features devtools --config src-tauri/tauri.dev.conf.json",
     "dev:web": "vite --host 127.0.0.1 --port 4173",
     "build": "npm run prepare:desktop && tauri build",
+    "build:linux": "npm run prepare:desktop && tauri build --bundles deb --ci",
     "build:mac": "node scripts/prepare-desktop-resources.mjs --target macos && tauri build --bundles app,dmg --ci",
     "build:mac:local": "node scripts/prepare-desktop-resources.mjs --target macos && tauri build --bundles app,dmg --ci && npm run sign:mac:local && npm run bundle:mac:local && npm run verify:mac:local",
     "sign:mac:local": "node scripts/sign-macos-local-app.mjs",

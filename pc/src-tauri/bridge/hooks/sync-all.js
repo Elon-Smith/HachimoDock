@@ -26,6 +26,13 @@ function syncAllHooks(options = {}) {
       return registerCursorHooks({ silent: true });
     });
   }
+  if (options.syncTrae === true) run("trae", () => require("./trae-install").registerTraeHooks());
+  if (options.syncKiro === true) {
+    run("kiro", () => {
+      const { registerKiroHooks } = require("./kiro-install.js");
+      return registerKiroHooks({ silent: true });
+    });
+  }
   if (options.syncMiMoCode === true) {
     run("mimocode", () => {
       const { syncMiMoCodePlugin } = require("./mimocode-install.js");

@@ -344,7 +344,11 @@ test("Tauri release resources are target-specific and package only audited LGPL 
   assert.match(ffmpeg, /bundled_ffmpeg_candidates|PET_MANAGER_BUNDLED_FFMPEG/);
   assert.match(ffmpeg, /h264_videotoolbox/);
   assert.match(ffmpeg, /h264_mf/);
-  assert.doesNotMatch(ffmpeg, /"libx264"/);
+  const linux = JSON.parse(readSource("src-tauri/tauri.linux.conf.json"));
+  assert.ok(linux.bundle.linux.deb.depends.includes("ffmpeg"));
+  assert.ok(Object.keys(linux.bundle.resources).every(name => !name.includes("ffmpeg")));
+  assert.match(ffmpeg, /#\[cfg\(target_os = "linux"\)\]\s*return Ok\(PlatformH264Encoder::SystemX264\)/);
+  assert.match(ffmpeg, /Self::SystemX264 => "libx264"/);
   assert.match(ffmpeg, /find_executable\("ffmpeg", &\[\]\)/);
   assert.match(crossInstaller, /windowsFfmpeg/);
   assert.match(crossInstaller, /tools["', ]+ffmpeg\.exe/);

@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 mod network;
+mod media_stream;
 use std::{
     collections::BTreeMap,
     fs,
@@ -114,19 +115,14 @@ fn safe_id(value: &str) -> bool {
 fn reserved(id: &str) -> bool {
     RESERVED.contains(&id) || id.starts_with("official-") || id.starts_with("hachimo-")
 }
-fn response_bytes(mut response: reqwest::blocking::Response, max: u64) -> Result<Vec<u8>, String> {
+fn response_bytes(response: reqwest::blocking::Response, max: u64) -> Result<Vec<u8>, String> {
+    receive_response(response, max, None)
+}
+
+fn receive_response(mut response: reqwest::blocking::Response, max: u64, progress: Option<&dyn Fn(u64, Option<u64>)>) -> Result<Vec<u8>, String> {
     let status = response.status();
-    if response.content_length().is_some_and(|n| n > max) {
-        return Err("社区响应超过大小限制".into());
-    }
-    let mut bytes = Vec::new();
-    (&mut response)
-        .take(max + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|_| "社区响应未完整接收")?;
-    if bytes.len() as u64 > max {
-        return Err("社区响应超过大小限制".into());
-    }
+    let total = response.content_length();
+    let bytes = media_stream::receive(&mut response, max, total, if status.is_success() { progress } else { None })?;
     if !status.is_success() {
         let detail = serde_json::from_slice::<Value>(&bytes)
             .ok()
@@ -140,6 +136,16 @@ fn response_bytes(mut response: reqwest::blocking::Response, max: u64) -> Result
     }
     Ok(bytes)
 }
+fn community_headers(home: &Path, owner: bool, identify: bool) -> Result<reqwest::header::HeaderMap, String> {
+    let mut headers=reqwest::header::HeaderMap::new();
+    if identify {
+        headers.insert("X-Community-Client",identity(home,"client")?.parse().map_err(|_|"社区身份格式无效")?);
+    }
+    if owner {
+        headers.insert(reqwest::header::AUTHORIZATION,format!("Bearer {}",identity(home,"owner")?).parse().map_err(|_|"社区身份格式无效")?);
+    }
+    Ok(headers)
+}
 fn request(
     home: &Path,
     path: &str,
@@ -151,13 +157,7 @@ fn request(
         return Err("社区请求路径无效".into());
     }
     let url = format!("{ORIGIN}{path}");
-    let mut headers=reqwest::header::HeaderMap::new();
-    if identify {
-        headers.insert("X-Community-Client",identity(home,"client")?.parse().map_err(|_|"社区身份格式无效")?);
-    }
-    if owner {
-        headers.insert(reqwest::header::AUTHORIZATION,format!("Bearer {}",identity(home,"owner")?).parse().map_err(|_|"社区身份格式无效")?);
-    }
+    let headers = community_headers(home, owner, identify)?;
     let bytes = response_bytes(network::send(home,&url,body,headers)?, MAX_RESPONSE)?;
     serde_json::from_slice(&bytes).map_err(|_| "社区响应格式无效".into())
 }
@@ -688,7 +688,7 @@ fn prepare(home: &Path, path: &str) -> Result<Prepared, String> {
     })
 }
 
-fn check_server_publication(home: &Path, prepared: &Prepared) -> Result<(), String> {
+fn check_server_publication(home: &Path, prepared: &Prepared) -> Result<Vec<String>, String> {
     let result = request(
         home,
         "/api/v1/works/preflight",
@@ -701,15 +701,40 @@ fn check_server_publication(home: &Path, prepared: &Prepared) -> Result<(), Stri
     {
         return Err("社区预检结果与组件包不一致，请重新检查".into());
     }
-    Ok(())
+    Ok(serde_json::from_value(result["warnings"].clone()).unwrap_or_default())
 }
 
-pub fn execute(home: &Path, input: CommunityInput) -> Result<Value, String> {
+pub fn execute(home: &Path, input: CommunityInput, progress: Option<&dyn Fn(u64, Option<u64>)>) -> Result<Value, String> {
     let id = input.id.as_deref().unwrap_or("");
-    if !id.is_empty() && !safe_id(id) && !(input.action == "image" && valid_hash(id)) {
+    if !id.is_empty() && !safe_id(id) && !(matches!(input.action.as_str(), "image" | "appearanceMedia" | "appearanceOwnerPreview") && valid_hash(id)) {
         return Err("组件标识无效".into());
     }
     match input.action.as_str() {
+        "appearanceBrowse" | "appearanceMine" | "appearanceFavorites" => {
+            let path = match input.action.as_str() {
+                "appearanceMine" => "/api/v1/appearances/mine",
+                "appearanceFavorites" => "/api/v1/appearances/favorites",
+                _ => "/api/v1/appearances",
+            };
+            request(home, &with_query(path, &[("offset", input.offset.unwrap_or(0).to_string())]),
+                    None, input.action == "appearanceMine", true)
+        }
+        "appearanceUpload" | "appearanceSubmit" => {
+            let path = if input.action == "appearanceUpload" { "/api/v1/appearances/uploads" } else { "/api/v1/appearances" };
+            request(home, path, Some(input.metadata.ok_or("缺少形象资料")?), true, true)
+        }
+        "appearanceDetail" if safe_id(id) => request(home, &format!("/api/v1/appearances/{id}"), None, false, true),
+        "appearanceFavorite" if safe_id(id) => request(home, &format!("/api/v1/appearances/{id}/favorite"),
+            Some(json!({"active":input.active.ok_or("缺少收藏状态")?})), false, true),
+        "appearanceMedia" | "appearanceOwnerPreview" if valid_hash(id) => {
+            let owner = input.action == "appearanceOwnerPreview";
+            let prefix = if owner { "mine/media" } else { "media" };
+            let url = format!("{ORIGIN}/api/v1/appearances/{prefix}/{id}");
+            let headers = community_headers(home, owner, false)?;
+            let bytes = receive_response(network::send(home, &url, None, headers)?, 16 * 1024 * 1024, progress)?;
+            if digest(&bytes) != id { return Err("形象素材校验失败，请重试".into()); }
+            Ok(Value::String(base64::engine::general_purpose::STANDARD.encode(bytes)))
+        }
         "browse" => request(
             home,
             &with_query(
@@ -822,13 +847,19 @@ pub fn execute(home: &Path, input: CommunityInput) -> Result<Value, String> {
         }
         "prepare" => {
             let prepared = prepare(home, input.path.as_deref().ok_or("请选择本地组件")?)?;
-            check_server_publication(home, &prepared)?;
+            let warnings = check_server_publication(home, &prepared)?;
+            let share: Value = prepared.files.get("share.json")
+                .and_then(|bytes| serde_json::from_slice(bytes).ok()).unwrap_or(Value::Null);
+            let manifest: Value = prepared.files.get("component.json")
+                .and_then(|bytes| serde_json::from_slice(bytes).ok()).unwrap_or(Value::Null);
+            let metadata = |key: &str| share.get(key).and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty()).or_else(|| manifest.get(key).and_then(Value::as_str)).unwrap_or("");
             let license = prepared
                 .files
                 .get("LICENSE.txt")
                 .is_some_and(|b| !b.is_empty());
             Ok(
-                json!({"id":prepared.entry.id,"name":prepared.entry.name,"version":prepared.entry.version,"description":prepared.entry.description,"kind":prepared.entry.kind,"contentHash":prepared.hash,"packageBytes":prepared.archive.len(),"expandedBytes":prepared.expanded,"files":prepared.files.keys().collect::<Vec<_>>(),"hasLicense":license,"serverChecked":true,"canPublish":true,"coverDataUrl":prepared.entry.cover_data_url,"warning":"社区预检通过。提交后进入审核。"}),
+                json!({"id":prepared.entry.id,"name":prepared.entry.name,"version":prepared.entry.version,"summary":metadata("summary"),"category":metadata("category"),"releaseNotes":metadata("releaseNotes"),"description":if metadata("description").is_empty(){prepared.entry.description.as_str()}else{metadata("description")},"kind":prepared.entry.kind,"contentHash":prepared.hash,"packageBytes":prepared.archive.len(),"expandedBytes":prepared.expanded,"files":prepared.files.keys().collect::<Vec<_>>(),"warnings":warnings,"hasLicense":license,"serverChecked":true,"canPublish":true,"coverDataUrl":prepared.entry.cover_data_url,"warning":"社区预检通过。提交后进入审核。"}),
             )
         }
         "publish" => {
@@ -1099,8 +1130,8 @@ mod tests {
     fn blocks_private_values() {
         for value in [
             "http://127.0.0.1/",
-            "https://192.168.0.1/",
-            "https://fixture.internal/",
+            "https://192.168.1.2/",
+            "https://secret.internal/",
             "/Users/private/data",
             concat!("-----BEGIN ", "PRIVATE KEY-----"),
         ] {
@@ -1133,11 +1164,31 @@ mod tests {
         assert!(verify_download(&bytes, &work).is_err());
     }
     #[test]
+    #[ignore = "requires the desktop FFmpeg H.264 encoder"]
+    fn downloaded_appearance_prepares_for_usb_and_wifi() {
+        let local = tempfile::tempdir().unwrap();
+        let relative = "custom-appearances/pet-0123456789abcdef0123456789abcdef-v1";
+        let directory = local.path().join(relative);
+        let videos = directory.join("videos");
+        fs::create_dir_all(&videos).unwrap();
+        fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("../public/terrier-clips/done.mp4"), videos.join("done.mp4")).unwrap();
+        let manifest = json!({"schema_version":1,"type":"custom","name":"社区验收","provider":"community",
+            "families":[{"family":"done","ok":true,"videoPath":format!("{relative}/videos/done.mp4")}]});
+        fs::write(directory.join("manifest.json"), serde_json::to_vec(&manifest).unwrap()).unwrap();
+        let prepared = crate::usb_serial::prepare_p4_appearance(&directory,local.path()).unwrap();
+        let (wireless, files) = crate::usb_serial::prepared_p4_lan_files(&directory).unwrap();
+        assert_eq!(wireless.pack_id, prepared.pack_id);
+        assert!(files.iter().any(|(name,path)| name.ends_with(".h264") && path.is_file()));
+        assert_eq!(crate::usb_serial::inspect_prepared_p4_appearance(&directory).unwrap().byte_count, prepared.byte_count);
+    }
+    #[test]
     #[ignore = "read-only production HTTPS check; run explicitly after deployment"]
     fn public_service_tls_read_only() {
         let home = tempfile::tempdir().unwrap();
         let result = request(home.path(), "/api/v1/health", None, false, false).unwrap();
         assert_eq!(result["ok"], true);
+        let pets=request(home.path(),"/api/v1/appearances",None,false,false).unwrap();
+        assert!(pets["items"].is_array());
         let works=request(home.path(),"/api/v1/works?order=featured&offset=0",None,false,false).unwrap();
         assert!(works["items"].is_array());
         request(home.path(),"/api/v1/rankings?metric=downloads&window=7d",None,false,false).unwrap();

@@ -47,7 +47,7 @@ test("gallery renders inside PageShell with refresh plus a four-source creation 
   assert.match(gallery, /图片AI生成/);
   assert.match(gallery, /自定义上传视频/);
   assert.match(gallery, /Codex 导入/);
-  assert.match(gallery, /从社区导入/);
+  assert.match(gallery, /从 Codex 社区导入/);
   assert.match(css, /\.creation-source-grid\s*\{/);
   assert.match(css, /\.creation-source-card\s*\{/);
   assert.doesNotMatch(gallery, /function SplitButton\(/);

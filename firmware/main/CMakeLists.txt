@@ -3,6 +3,11 @@
 # [Pos] ESP32-P4 main firmware component build definition.
 # [Sync] If this file changes, update `firmware/.folder.md` and `protocol.md`.
 
+set(ble_desktop_source "pet_p4_ble_disabled.c")
+if("$ENV{PET_P4_SYSTEM_WIFI}" STREQUAL "1" AND "$ENV{HACHIMI_BLE_DESKTOP}" STREQUAL "1" AND CONFIG_BT_NIMBLE_ENABLED)
+  set(ble_desktop_source "pet_p4_ble.c")
+endif()
+
 if("$ENV{PET_P4_LCD_PANEL_AUTO}" STREQUAL "1")
   set(panel_touch_source "pet_p4_cst328.c" "pet_p4_touch_st7123.c")
 endif()
@@ -144,6 +149,7 @@ idf_component_register(
     "pet_p4_renderer.c"
     "pet_p4_view.c"
     "pet_p4_voice_feedback.c"
+    ${ble_desktop_source}
   INCLUDE_DIRS
     "."
   PRIV_INCLUDE_DIRS
@@ -174,6 +180,11 @@ idf_component_register(
     spiffs
     tinyusb
 )
+
+if(ble_desktop_source STREQUAL "pet_p4_ble.c")
+  target_compile_definitions(${COMPONENT_LIB} PRIVATE PET_P4_HAS_BLE=1)
+  set_property(SOURCE "pet_p4_ble.c" APPEND PROPERTY COMPILE_OPTIONS "-Oz")
+endif()
 
 if("$ENV{PET_P4_SYSTEM_WIFI}" STREQUAL "1")
   set_property(SOURCE "pet_p4_community.c" "pet_p4_community_crypto.c" "pet_p4_community_profile.c"
@@ -252,6 +263,11 @@ endif()
 if("$ENV{PET_P4_SYSTEM_WIFI}" STREQUAL "1" AND "$ENV{PET_P4_CHIP_FAMILY}" STREQUAL "v1")
   set_property(SOURCE "pet_p4_diagnostics.c" "pet_p4_private_feed.c"
     APPEND PROPERTY COMPILE_OPTIONS "-Oz")
+endif()
+if("$ENV{PET_P4_SYSTEM_WIFI}" STREQUAL "1")
+  # Share register save/restore sequences on cold configuration and provisioning paths.
+  set_property(SOURCE "ble_budget_probe.c" "pet_p4_system_settings.c" "pet_p4_protocol.c"
+    "pet_p4_lan.c" "pet_p4_component_ext.c" APPEND PROPERTY COMPILE_OPTIONS "-Oz" "-msave-restore")
 endif()
 # The reviewed v4 report consumes six actual module reports. Append this after
 # the per-source optimization properties so their existing flags remain intact.
@@ -586,14 +602,19 @@ if("$ENV{PET_P4_SYSTEM_WIFI}" STREQUAL "1" AND "$ENV{PET_P4_CHIP_FAMILY}" STREQU
     APPEND PROPERTY COMPILE_DEFINITIONS PET_P4_COLD_INIT_SIZE=1)
 endif()
 
-# Only a provisioned v1 community catalog needs this additional OTA space.
-# Share register prologues in radio configuration and network feed workers.
+# BLE-enabled v3 also shares the 3 MiB OTA partition. Use shared RISC-V
+# register prologues for configuration and package storage, outside media / ISR paths.
+if("$ENV{PET_P4_SYSTEM_WIFI}" STREQUAL "1" AND "$ENV{PET_P4_CHIP_FAMILY}" STREQUAL "v3" AND CONFIG_BT_NIMBLE_ENABLED)
+  set_property(SOURCE "pet_p4_device_wifi.c" "pet_p4_wifi_clock.c" "pet_p4_wifi_data.c"
+    "pet_p4_wifi_data_cache.c" "pet_p4_wifi_data_sources.c" "pet_p4_live_tls.c" "pet_p4_mqtt_feed.c"
+    "pet_p4_resources_device.c" "pet_p4_program_store.c" "pet_p4_component_program_session.c"
+    APPEND PROPERTY COMPILE_OPTIONS "-msave-restore")
+endif()
+
+# Keep the v1 OTA reserve with the BLE and Mirui feature set. Reuse the
+# register prologues already used by provisioned v1 network workers.
 if("$ENV{PET_P4_SYSTEM_WIFI}" STREQUAL "1" AND "$ENV{PET_P4_CHIP_FAMILY}" STREQUAL "v1")
-  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${community_public}")
-  file(STRINGS "${community_public}" community_signer REGEX "^#define PET_COMMUNITY_KEY_B64 " LIMIT_COUNT 1)
-  if(community_signer)
-    set_property(SOURCE "pet_p4_device_wifi.c" "pet_p4_wifi_clock.c" "pet_p4_wifi_data.c"
-      "pet_p4_wifi_data_cache.c" "pet_p4_wifi_data_sources.c" "pet_p4_live_tls.c" "pet_p4_mqtt_feed.c"
-      APPEND PROPERTY COMPILE_OPTIONS "-msave-restore")
-  endif()
+  set_property(SOURCE "pet_p4_device_wifi.c" "pet_p4_wifi_clock.c" "pet_p4_wifi_data.c"
+    "pet_p4_wifi_data_cache.c" "pet_p4_wifi_data_sources.c" "pet_p4_live_tls.c" "pet_p4_mqtt_feed.c"
+    APPEND PROPERTY COMPILE_OPTIONS "-msave-restore")
 endif()

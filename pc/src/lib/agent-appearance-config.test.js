@@ -11,7 +11,6 @@ import {
   activeDesktopAssignment,
   assignAppearanceToAgent,
   assignedAgentIds,
-  DEFAULT_AGENT_ID,
   ENABLED_AGENTS_STORAGE_KEY,
   FIXED_AGENT_OPTIONS,
   loadEnabledAgents,
@@ -33,8 +32,8 @@ function installStorage(initial = {}) {
   return values;
 }
 
-test("the fixed Agent order preserves WorkBuddy as default and puts Antigravity after MiMo", () => {
-  assert.equal(DEFAULT_AGENT_ID, "workbuddy");
+test("the fixed Agent order lists WorkBuddy first and puts Antigravity after MiMo", () => {
+  assert.equal(pickFirstDetectedAgentId(normalizeDetectedAgents([{id: "codex", detected: true}, {id: "workbuddy", detected: true}]), "codex"), "codex");
   assert.deepEqual(
     FIXED_AGENT_OPTIONS.map((agent) => agent.id),
     [
@@ -44,17 +43,20 @@ test("the fixed Agent order preserves WorkBuddy as default and puts Antigravity 
       "mimocode",
       "antigravity",
       "claude-code",
+      "doubao-work",
+      "trae",
       "cursor-agent",
       "openclaw",
       "hermes",
       "devin",
+      "kiro",
     ],
   );
   assert.deepEqual(
     FIXED_AGENT_OPTIONS.map((agent) => agent.label),
     [
       "WorkBuddy", "ChatGPT（Codex）", "DeepSeek Harness", "MiMo Desktop / MiMoCode",
-      "Antigravity", "Claude", "Cursor", "OpenClaw", "Hermes Agent", "Devin",
+      "Antigravity", "Claude", "豆包工作", "TRAE", "Cursor", "OpenClaw", "Hermes Agent", "Devin", "Kiro",
     ],
   );
   assert.equal(
@@ -208,9 +210,17 @@ test("pickFirstDetectedAgentId falls back to first detected when followed agent 
 
 test("Antigravity is available for explicit follow after detection", () => {
   const agents = normalizeDetectedAgents([{ id: "antigravity", detected: true }]);
-  assert.equal(pickFirstDetectedAgentId(agents), "");
+  assert.equal(pickFirstDetectedAgentId(agents), "antigravity");
   assert.equal(pickFirstDetectedAgentId(agents, "antigravity"), "antigravity");
   assert.equal(pickFirstDetectedAgentId(normalizeDetectedAgents(), "antigravity"), "");
   assert.deepEqual(assignedAgentIds({}, "workbuddy"), ["workbuddy"]);
   assert.equal(activeDesktopAssignment({ antigravity: "fixture" }).agentId, "");
+});
+
+test("Linux excludes unavailable desktop agents and keeps native CLI channels", async () => {
+  const { agentAvailableOnPlatform } = await import("./agent-appearance-config.js");
+  assert.equal(agentAvailableOnPlatform("workbuddy", "Linux x86_64"), false);
+  assert.equal(agentAvailableOnPlatform("workbuddy", "MacIntel"), true);
+  assert.equal(agentAvailableOnPlatform("workbuddy", "Win32"), true);
+  assert.equal(agentAvailableOnPlatform("mimocode", "Linux x86_64"), true);
 });

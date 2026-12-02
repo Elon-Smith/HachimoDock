@@ -39,6 +39,7 @@ export function updateFollowQueue(current, operation, id, intent) {
       if (enabled.has(id)) return current;
       if (enabled.size >= 3) throw new Error("最多跟随 3 个 Agent");
       enabled.add(id);
+      active = id;
       break;
     case "remove":
       if (!enabled.delete(id)) return current;

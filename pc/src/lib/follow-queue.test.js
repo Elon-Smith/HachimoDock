@@ -2,20 +2,23 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { updateFollowQueue } from "./follow-queue.js";
 
-test("adding preserves focus, the three slots cycle in insertion order and stale directions are ignored", () => {
+test("adding selects the new Agent, the three slots cycle in insertion order and stale directions are ignored", () => {
   const initial = { enabledAgents: new Set(["workbuddy"]), activeAgentId: "workbuddy" };
   const two = updateFollowQueue(initial, "enable", "cursor-agent");
   const three = updateFollowQueue(two, "enable", "codex");
-  assert.equal(three.activeAgentId, "workbuddy");
+  assert.equal(two.activeAgentId, "cursor-agent");
+  assert.equal(three.activeAgentId, "codex");
+  assert.equal(updateFollowQueue(three, "enable", "cursor-agent"), three);
+  assert.equal(updateFollowQueue(three, "remove", "cursor-agent").activeAgentId, "codex");
   assert.deepEqual([...three.enabledAgents], ["workbuddy", "cursor-agent", "codex"]);
   assert.throws(() => updateFollowQueue(three, "enable", "mimocode"), /最多/);
   const cycle = (state, origin, direction) => updateFollowQueue(state, "select", "", {origin, direction});
-  const prev = cycle(three, "workbuddy", -1);
-  assert.equal(prev.activeAgentId, "codex");
+  const prev = cycle(three, "codex", -1);
+  assert.equal(prev.activeAgentId, "cursor-agent");
   assert.equal(cycle(prev, "workbuddy", -1), prev);
-  assert.equal(cycle(prev, "codex", 1).activeAgentId, "workbuddy");
+  assert.equal(cycle(prev, "cursor-agent", 1).activeAgentId, "codex");
   assert.equal(updateFollowQueue(prev, "select", "mimocode"), prev);
-  assert.equal(updateFollowQueue(prev, "remove", "codex").activeAgentId, "workbuddy");
+  assert.equal(updateFollowQueue(three, "remove", "codex").activeAgentId, "workbuddy");
   assert.throws(() => updateFollowQueue(initial, "remove", "workbuddy"), /至少/);
   assert.equal(cycle(initial, "workbuddy", 1), initial);
 });

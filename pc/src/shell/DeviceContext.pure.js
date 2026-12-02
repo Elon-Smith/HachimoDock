@@ -71,7 +71,9 @@ export function normalizeUsbStatusPayload(status) {
     connectionId,
     bootId,
     connected: !!status?.connected,
+    scanState: status?.scanState || "",
     boardWedged: !!status?.boardWedged,
+    transport: status?.connected ? String(status?.transport || "usb") : "",
     portName: status?.portName || "",
     baudRate: Number(status?.baudRate) || 0,
     boardDeviceId: status?.connected ? status?.boardDeviceId || "" : "",
@@ -92,6 +94,8 @@ export function usbStatusSnapshotsEqual(left, right) {
   if (!left || !right) return false;
   return left.connected === right.connected
     && (left.boardWedged ?? false) === (right.boardWedged ?? false)
+    && left.scanState === right.scanState
+    && (left.transport || "") === (right.transport || "")
     && left.portName === right.portName
     && left.baudRate === right.baudRate
     && left.boardDeviceId === right.boardDeviceId
@@ -162,4 +166,12 @@ export function deriveDeviceReachability({ usb, wifi }) {
     ? String(usb.boardDeviceId || "").trim()
     : wifi?.boardDeviceId || "";
   return { deviceOnline, onlineBoardDeviceId };
+}
+
+export function preferredCompanionLinks(direct, pairedWifi) {
+  if (direct.connected && direct.transport !== "ble") return { usb: direct, wifi: null };
+  if (pairedWifi) {
+    return { usb: direct.connected ? normalizeUsbStatusPayload({ connected: false }) : direct, wifi: pairedWifi };
+  }
+  return { usb: direct, wifi: null };
 }
