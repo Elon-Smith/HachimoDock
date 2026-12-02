@@ -26,7 +26,7 @@ dependencies:
       require: private
       version: '>=5.0'
     source:
-      registry_url: https://components.espressif.com
+      registry_url: https://components.espressif.com/
       type: service
     version: 0.7.0
   espressif/esp-dl:
@@ -44,7 +44,7 @@ dependencies:
       require: private
       version: '*'
     source:
-      registry_url: https://components.espressif.com
+      registry_url: https://components.espressif.com/
       type: service
     targets:
     - esp32
@@ -235,6 +235,8 @@ dependencies:
     version: 1.0.1
 direct_dependencies:
 - espressif/cmake_utilities
+- espressif/dl_fft
+- espressif/esp-dl
 - espressif/esp-sr
 - espressif/esp_codec_dev
 - espressif/esp_h264
@@ -245,6 +247,6 @@ direct_dependencies:
 - idf
 - lvgl/lvgl
 - waveshare/esp32_p4_wifi6_touch_lcd_4_3
-manifest_hash: a1bd64c48e96ff9cbbb34354dbf2ec9a551b6408dfc86adbe2b8e9a2b860db8a
+manifest_hash: 7624aa378e5f915f8b2258ed79d09b0a8ec1fce9017113b66382717d31f0759b
 target: esp32p4
 version: 2.0.0

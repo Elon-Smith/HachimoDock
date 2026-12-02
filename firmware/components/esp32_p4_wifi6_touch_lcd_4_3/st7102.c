@@ -28,7 +28,7 @@ static const struct {
     uint16_t delay_ms;
     uint8_t data[48];
 } init_commands[] = {
-#if PET_P4_GY430
+#if PET_P4_GY430 || PET_P4_PICO430
 // OSPTEK YDP430BT009-V1, display-tft-4.3inch-480x800 @ f930bcae (CC BY 4.0).
     {0xf0, 1, 0, {0x00}}, // Command page 1, as selected by the vendor MIPI driver.
     {0x36, 1, 0, {0x00}},

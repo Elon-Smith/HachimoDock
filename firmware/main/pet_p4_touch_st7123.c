@@ -4,7 +4,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
-#if PET_P4_GY430
+#if PET_P4_GY430 || PET_P4_PICO430
 #include "bsp/gy430_geometry.h"
 #include "esp_log.h"
 #define ST7123_Y_LIMIT GY430_PANEL_HEIGHT

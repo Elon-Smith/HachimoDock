@@ -11,6 +11,7 @@ project_dir = env.subst("$PROJECT_DIR")
 env.Replace(COMPILATIONDB_INCLUDE_TOOLCHAIN=False,
             COMPILATIONDB_PATH=os.path.join(env.subst("$BUILD_DIR"), "platformio_compile_commands.json"))
 env["ENV"]["PET_P4_PROJECT_DIR"] = project_dir
+env["ENV"]["PET_P4_PICO430"] = env.GetProjectOption("custom_p4_pico430", "0")
 env["ENV"]["PET_P4_GY430"] = env.GetProjectOption("custom_p4_gy430", "0")
 env["ENV"]["PET_P4_SYSTEM_WIFI"] = env.GetProjectOption("custom_p4_system_wifi", "0")
 if env["ENV"]["PET_P4_SYSTEM_WIFI"] == "1":

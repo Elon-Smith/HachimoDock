@@ -962,7 +962,7 @@ def application_board_model(build_dir: Path):
     # Artifact identity comes from the actual application, not a mutable CMake label.
     # This does not identify the physical board; the flashing guide requires that check.
     version = application_version(build_dir)
-    return next((board for board in ("pico", "wifi6", "gy430") if version.endswith("-" + board)), None)
+    return next((board for board in ("pico", "wifi6", "gy430", "pico430") if version.endswith("-" + board)), None)
 
 
 def build_factory_image(
@@ -1029,6 +1029,10 @@ def build_factory_image(
     ]
     for offset, source in segments:
         command.extend([f"0x{offset:x}", str(source)])
+    if application_board_model(build_dir) == "pico430":
+        # This dedicated first-flash launcher verifies and rewrites the entire
+        # chip, including the unused custom-appearance slot.
+        command.extend(["--pad-to-size", str(settings["flash_size"])])
     run_checked(command, cwd=project_dir)
 
     if factory_revision_range(output.read_bytes()) != chip_bounds:
@@ -1070,7 +1074,7 @@ def build_factory_image(
         "chipRevisionMin": chip_bounds[0],
         "chipRevisionMax": chip_bounds[1],
         "chipFamily": "v3" if chip_bounds[0] >= 300 else "v1",
-        "project": "pet_p4_gy430_runtime" if gy430 else "pet_manager_p4_runtime",
+        "project": (build_dir / "firmware.bin").read_bytes()[80:112].split(b"\0", 1)[0].decode("ascii"),
         "version": application_version(build_dir),
         "boardModel": application_board_model(build_dir),
         "chip": str(flasher.get("extra_esptool_args", {}).get("chip", "esp32p4")),

@@ -159,6 +159,7 @@ int main(void) {
   probe_result = ESP_OK;
   model = PET_LCD_PANEL_ST7701;
   assert(pet_p4_touch_init() == ESP_ERR_NOT_FOUND && !devices && legacy_attempts == 1);
+  assert(g_init_stage && strcmp(g_init_stage, "i2c_init") == 0);
   model = PET_LCD_PANEL_ST7102;
   assert(pet_p4_touch_init() == ESP_OK && g_address == 0x55 && devices == 1 && legacy_attempts == 1);
   assert(pet_p4_touch_try_st7123() && devices == 1);

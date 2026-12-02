@@ -3748,6 +3748,9 @@ __attribute__((optimize("Oz"))) void pet_p4_send_hello_for_board(const char *boa
   cJSON_AddStringToObject(firmware_update, "layoutId", "gy430-16m-ab-v1");
 #elif defined(PET_P4_RELEASE_PICO) && PET_P4_RELEASE_PICO
   cJSON_AddStringToObject(firmware_update, "boardModel", "pico");
+#if PET_P4_PICO430
+  cJSON_AddStringToObject(firmware_update, "displayProfile", "ydp430bt009-v1");
+#endif
 #else
   cJSON_AddStringToObject(firmware_update, "boardModel", "wifi6");
 #endif

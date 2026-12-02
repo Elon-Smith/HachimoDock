@@ -278,3 +278,5 @@ Copyright (C) 2026 Yizheng Wang.
 **重要声明：本项目仅限许可范围内的非商业用途。未经权利人书面授权，不得用于商业产品、收费服务或独立于本项目的 APP、Web 服务及其他软件、硬件产品。** 项目内非商业组件开发按许可证明确允许。
 
 Current sources are provided under the [HachimoDock Project License](LICENSE) for permitted non-commercial purposes only. Commercial use and independent product development require prior written permission. Third-party licenses and licenses accompanying earlier releases remain applicable. See the [English overview](README.en.md).
+
+Pico + YDP430BT009-V1 的独立 32 MB 固件见 [适配说明](docs/hardware/PICO430.md)。

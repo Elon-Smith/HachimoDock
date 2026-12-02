@@ -1,4 +1,8 @@
 dependencies:
+  # Retain the v0.1.265 dependency versions when a new board path re-solves locks.
+  espressif/dl_fft: "0.7.0"
+  espressif/esp-dl: "3.3.11"
+  espressif/esp_lcd_touch_gt911: "1.2.1"
   espressif/esp-sr: "2.5.3"
   espressif/esp_h264: "^1.3.6"
   espressif/esp_lcd_st7701:
