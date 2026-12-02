@@ -34,6 +34,7 @@
 #if BSP_LCD_PANEL_AUTO
 #include "pet_p4_nv3049_pixels.h"
 #include "pet_p4_touch.h"
+#include "pet_p4_soft_back.h"
 #endif
 #if BSP_LCD_PANEL_AUTO || PET_P4_SYSTEM_WIFI
 #include "nvs.h"
@@ -349,6 +350,10 @@ esp_err_t pet_p4_lcd_init(void) {
                       TAG, "get GY scanout");
   const size_t bytes = GY430_PANEL_WIDTH * GY430_PANEL_HEIGHT * sizeof(uint16_t);
   memset(scanout, 0, bytes);
+#if PET_SOFT_BACK_ENABLED
+  // Canvas frames only rewrite panel rows 80..719, so one draw lasts until reboot.
+  pet_soft_back_draw(scanout);
+#endif
   ESP_RETURN_ON_ERROR(esp_cache_msync(scanout, bytes, ESP_CACHE_MSYNC_FLAG_DIR_C2M),
                       TAG, "clear GY borders");
 #elif BSP_LCD_PANEL_AUTO

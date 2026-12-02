@@ -112,6 +112,9 @@ typedef enum {
   PET_P4_INPUT_CONTROL_ENCODER_PRESS,
   PET_P4_INPUT_CONTROL_ENCODER,
   PET_P4_INPUT_CONTROL_JOYSTICK,
+#if (PET_P4_GY430 || PET_P4_PICO430) && PET_P4_SOFT_BACK
+  PET_P4_INPUT_CONTROL_SCREEN_BACK,
+#endif
 } pet_p4_input_control_t;
 
 typedef enum {
@@ -790,6 +793,9 @@ static const char *control_name(pet_p4_input_control_t control) {
     case PET_P4_INPUT_CONTROL_ENCODER_PRESS: return "encoder.press";
     case PET_P4_INPUT_CONTROL_ENCODER: return "encoder";
     case PET_P4_INPUT_CONTROL_JOYSTICK: return "joystick";
+#if (PET_P4_GY430 || PET_P4_PICO430) && PET_P4_SOFT_BACK
+    case PET_P4_INPUT_CONTROL_SCREEN_BACK: return "screen.back";
+#endif
     default: return "unknown";
   }
 }
@@ -1703,6 +1709,78 @@ static void dispatch_binding_event(
     handled_locally
   );
 }
+
+#if (PET_P4_GY430 || PET_P4_PICO430) && PET_P4_SOFT_BACK
+/* On-screen Back for YDP430 boards that have no key daughterboard. It follows
+ * the factory page_back behaviour page by page, but never reads the persisted
+ * bindings: the GY input runtime is not started, and remapping SW3 on a Pico
+ * must not change what the screen key does. It can deny an approval and can
+ * never allow one. Call from the main loop with the state lock held. */
+void pet_p4_input_system_back(
+  pet_p4_runtime_state_t *state,
+  pet_p4_send_line_fn send_line,
+  void *ctx,
+  unsigned long long ts_ms
+) {
+  static const char event_name[] = "screen.back";
+  static const char gesture[] = "short_press";
+  const pet_p4_input_event_t event = {
+    .control = PET_P4_INPUT_CONTROL_SCREEN_BACK,
+    .gesture = PET_P4_INPUT_GESTURE_SHORT_PRESS,
+    .ts_ms = ts_ms,
+  };
+  pet_p4_input_binding_t binding = {0};
+  char action_override[PET_P4_MINIAPP_ACTION_MAX] = {0};
+  if (!state) return;
+  copy_text(binding.event, sizeof(binding.event), event_name);
+  copy_text(binding.action, sizeof(binding.action), "page_back");
+  if (state->approval_active) {
+    char request_id[PET_P4_APPROVAL_REQUEST_ID_MAX] = {0};
+    if (pet_p4_state_decide_approval(state, ts_ms, request_id, sizeof(request_id))) {
+      send_approval_decision(send_line, ctx, request_id, false);
+      (void) pet_p4_audio_play_event_cue("permission_denied");
+    } else {
+      (void) pet_p4_audio_play_event_cue("permission_expired");
+    }
+    state->last_update_ms = ts_ms;
+    return;
+  }
+  if (pet_p4_conversation_active(state)) {
+    copy_text(binding.action, sizeof(binding.action), "realtime_chat");
+    send_input_event(state, send_line, ctx, &event, event_name, gesture, &binding, "", false);
+    return;
+  }
+#if PET_P4_EVENTS
+  if (!strcmp(state->screen_page, PET_ALARM_PAGE)) {
+    copy_text(state->screen_page, sizeof(state->screen_page), "app");
+    state->last_update_ms = ts_ms;
+    return;
+  }
+#endif
+#if PET_P4_SYSTEM_WIFI
+  if (pet_settings_active(state)) {
+    pet_settings_input(state, PET_SETTINGS_BACK, ts_ms);
+    return;
+  }
+#endif
+  if (!strcmp(state->screen_page, "main")) {
+    pet_p4_media_stop_background(send_line, ctx);
+    state->last_update_ms = ts_ms;
+    send_input_event(state, send_line, ctx, &event, event_name, gesture, &binding, "media_stop", true);
+    return;
+  }
+  if (!strcmp(state->screen_page, "touch_test")) {
+    copy_text(state->screen_page, sizeof(state->screen_page), "main");
+    state->touch_test.pointer_down = false;
+    send_input_event(state, send_line, ctx, &event, event_name, gesture, &binding, "", true);
+    return;
+  }
+  const bool handled_locally = apply_local_action(
+    state, &binding, ts_ms, action_override, sizeof(action_override));
+  send_input_event(state, send_line, ctx, &event, event_name, gesture, &binding,
+                   action_override, handled_locally);
+}
+#endif
 
 #define DEVICE_DOUBLE_PRESS_MS 280u
 typedef struct {

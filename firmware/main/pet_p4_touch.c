@@ -28,6 +28,10 @@
 #include "pet_p4_lcd.h"
 #include "pet_p4_touch_st7123.h"
 #endif
+#include "pet_p4_soft_back.h"
+#if PET_SOFT_BACK_ENABLED
+#include "pet_p4_input.h"
+#endif
 
 #define PET_P4_TOUCH_SAMPLE_MS 15
 #define PET_P4_CST328_SAMPLE_MS 2
@@ -70,6 +74,10 @@ typedef struct {
   bool has_pointer, has_gesture;
   pet_p4_pointer_event_t pointer;
   pet_p4_touch_event_t gesture;
+#if PET_SOFT_BACK_ENABLED
+  bool system_back;
+  uint64_t back_ts_ms;
+#endif
 } touch_sample_t;
 static bool g_test_stroke;
 static bool g_component_stroke;
@@ -103,7 +111,11 @@ void pet_p4_touch_health(pet_p4_touch_health_t *out) {
 
 static void queue_sample(touch_sample_t *sample, pet_p4_touch_decoder_t *gesture,
                          pet_p4_pointer_decoder_t *pointer) {
+#if PET_SOFT_BACK_ENABLED
+  if (!sample->has_pointer && !sample->has_gesture && !sample->system_back) return;
+#else
   if (!sample->has_pointer && !sample->has_gesture) return;
+#endif
   if (xQueueSend(g_touch_queue, sample, 0) == pdTRUE) return;
   atomic_fetch_add(&g_dropped_events, 1);
   /* Unknown missing motion must never become a cut or a legacy swipe. */
@@ -127,6 +139,9 @@ static void touch_task(void *arg) {
 #if PET_P4_GY430 || PET_P4_PICO430
   bool border_blocked = false;
 #endif
+#if PET_SOFT_BACK_ENABLED
+  pet_soft_back_t back_key = {0};
+#endif
   TickType_t last_wake = xTaskGetTickCount();
   unsigned int consecutive_errors = 0;
   TickType_t sample_period = pdMS_TO_TICKS(PET_P4_TOUCH_SAMPLE_MS);
@@ -144,6 +159,9 @@ static void touch_task(void *arg) {
     bool contact_ambiguous = false;
     int ui_x = decoder.current_x;
     int ui_y = decoder.current_y;
+#if PET_SOFT_BACK_ENABLED
+    bool system_back = false;
+#endif
 #if BSP_LCD_PANEL_AUTO
     if (nv3049 || g_address == PET_ST7123_ADDRESS) {
       bool fresh = false;
@@ -175,6 +193,9 @@ static void touch_task(void *arg) {
         if (border_blocked && monotonic_ms() - last_contact_ms >= release_timeout_ms)
           border_blocked = false;
 #endif
+#if PET_SOFT_BACK_ENABLED
+        if (monotonic_ms() - last_contact_ms >= release_timeout_ms) pet_soft_back_cancel(&back_key);
+#endif
         if (!contact_ambiguous) {
           atomic_fetch_add(&g_samples, 1);
           consecutive_errors = 0;
@@ -183,6 +204,12 @@ static void touch_task(void *arg) {
           continue;
         }
       }
+#if PET_SOFT_BACK_ENABLED
+      // The Back key sees the raw contact before the side-bar filter claims it.
+      if (err != ESP_OK || nv3049) pet_soft_back_cancel(&back_key);
+      else if (fresh) system_back = pet_soft_back_update(&back_key, pressed, contact_ambiguous,
+          pointer.down, border_blocked, slot, x, y, monotonic_ms());
+#endif
 #if PET_P4_GY430 || PET_P4_PICO430
       if (fresh && !pressed && !contact_ambiguous) border_blocked = false;
 #endif
@@ -279,6 +306,10 @@ static void touch_task(void *arg) {
 #endif
       sample.has_gesture = pet_p4_touch_decoder_update(&decoder, pressed, ui_x, ui_y, now, &sample.gesture);
     }
+#if PET_SOFT_BACK_ENABLED
+    sample.system_back = system_back;
+    sample.back_ts_ms = now;
+#endif
     queue_sample(&sample, &decoder, &pointer);
     vTaskDelayUntil(&last_wake, sample_period);
   }
@@ -758,6 +789,14 @@ void pet_p4_touch_process(
   atomic_store_explicit(&g_touch_context, context, memory_order_relaxed);
 #endif
   while (xQueueReceive(g_touch_queue, &sample, 0) == pdTRUE) {
+#if PET_SOFT_BACK_ENABLED
+    if (sample.system_back) {
+      /* A Back tap that waited behind a stalled main loop is no longer intended. */
+      if (monotonic_ms() - sample.back_ts_ms <= PET_SOFT_BACK_MAX_AGE_MS)
+        pet_p4_input_system_back(state, send_line, ctx, sample.back_ts_ms);
+      if (!sample.has_pointer && !sample.has_gesture) continue;
+    }
+#endif
     bool test = state && !pet_p4_conversation_active(state) && !strcmp(state->screen_page, "touch_test");
     bool component = state && !pet_p4_conversation_active(state) && !strcmp(state->screen_page,"app")
       && pet_p4_miniapp_slicing_active();

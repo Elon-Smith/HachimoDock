@@ -60,6 +60,14 @@ unsigned int pet_p4_input_dropped_events(void);
 /* Read-only completed observation; no ADC read or input event. Unavailable
  * publication returns zeroed ready=false, never a mixed partially updated row. */
 void pet_p4_input_get_joystick_snapshot(pet_p4_input_joystick_snapshot_t *snapshot);
+/* On-screen Back key of YDP430 boards built with PET_P4_SOFT_BACK. Applies the
+ * factory Back behaviour of the current page without reading key bindings. */
+void pet_p4_input_system_back(
+  pet_p4_runtime_state_t *state,
+  pet_p4_send_line_fn send_line,
+  void *ctx,
+  unsigned long long ts_ms
+);
 
 #ifdef __cplusplus
 }
