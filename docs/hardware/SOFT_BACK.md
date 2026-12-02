@@ -44,7 +44,7 @@ GY430 与 Pico430 没有接按键扩展板时，用屏幕左侧黑边里的返�
 - `firmware/main/pet_p4_input.c`：`pet_p4_input_system_back()` 按页面执行返回。它不读取按键绑定，因为 GY 上按键子系统没有启动，Pico 上改绑 SW3 也不应影响屏幕返回键。
 - `firmware/main/pet_p4_lcd.c`：初始化清空黑边后画一次图标。画布帧只写面板第 80 至 719 行，不会擦掉它。
 
-返回事件以 `control`、`event` 均为 `screen.back` 的 `input/event` 上报，`action` 沿用 `page_back`、`media_stop`、`realtime_chat`。
+返回事件以 `control`、`event` 均为 `screen.back` 的 `input/event` 上报，`action` 沿用 `page_back`、`media_stop`、`realtime_chat`。设置页内的返回与实体键一样直接交给设置页处理，不上报事件，只能从 `screenPage` 的变化看到。
 
 ## 开关
 
@@ -58,4 +58,4 @@ python -m pytest firmware/tests/soft_back_test.py -q
 
 测试需要 PATH 中有 `cc`。覆盖命中区与图标位置、上表每一种页面的返回结果，以及上面列出的每一种不触发情况。
 
-实机验证时用 `firmware/tools/ydp430_watch.py` 记录页面变化和设备上报的返回事件。Pico 上的验证结果见 [PICO430.md](PICO430.md#实机状态)，GY 尚未带屏验证。
+实机验证时用 `firmware/tools/ydp430_watch.py` 记录页面变化和设备上报的返回事件。验证结果见 [PICO430.md](PICO430.md#实机状态) 和 [GY430.md](GY430.md#实机状态)。
