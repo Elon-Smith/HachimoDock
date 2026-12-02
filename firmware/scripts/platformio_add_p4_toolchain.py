@@ -72,7 +72,9 @@ if not stack_stamp.is_file() or stack_stamp.read_text(encoding="utf-8") != featu
 # pre-v3 H.264 archives. Keep the v1 SDK and compiler for all compilation.
 if env["PIOENV"] in ("esp32_p4_wifi6_system_settings_v1", "esp32_p4_gy430_v1"):
     linker_dir = os.environ.get("PET_P4_PRE_V3_LINKER_DIR", "")
-    if not os.path.isabs(linker_dir) or not os.access(os.path.join(linker_dir, "ld.exe" if os.name == "nt" else "ld"), os.X_OK):
+    linker_names = ("ld", "ld.exe") if os.name == "nt" else ("ld",)
+    if not os.path.isabs(linker_dir) or not any(
+            os.access(os.path.join(linker_dir, name), os.X_OK) for name in linker_names):
         raise RuntimeError("Set PET_P4_PRE_V3_LINKER_DIR to the compatible linker directory")
     env.Append(LINKFLAGS=[f"-B{linker_dir}/"])
 
