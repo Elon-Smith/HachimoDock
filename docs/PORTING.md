@@ -6,14 +6,25 @@
 
 | 名称 | 作用 |
 | --- | --- |
+| 远端 `origin` | 本适配的公开仓库 [Elon-Smith/HachimoDock](https://github.com/Elon-Smith/HachimoDock)，是原程序的 fork。`main`、`dev` 和实机验证标签推送到这里 |
 | 远端 `upstream` | 原程序，只读。push 地址已禁用，不向它推送 |
 | `main` | 主程序。只前进到在实机上验证过的提交 |
 | `dev` | 开发分支。改动先落在这里，实机通过后并入 `main` |
 | 标签 `v0.1.282` | 当前同步到的上游版本，固件 R321 |
 | 标签 `v0.1.265` | 适配最初基于的上游版本，固件 R313 |
+| 标签 `gy430-verified-r321-20261202` | GY 上实机验证过的 R321 固件所对应的提交 |
+| 标签 `pico430-verified-r321-20261202` | Pico 上实机验证过的 R321 固件所对应的提交 |
 | 标签 `pico430-verified-20261202` | Pico 首次实机通过的提交 |
 | 标签 `pico430-verified-softback-20261202` | Pico 上验证过返回键的固件所对应的提交 |
 | 标签 `archive/*` | 整理前的旧分支位置，只作留档 |
+
+公开仓库只带两个 `*-verified-r321-*` 标签，其余标签只在维护者本地。从公开仓库克隆后，先加上原程序远端并取回上游标签，下面的命令和同步步骤才能照做：
+
+```powershell
+git remote add upstream https://github.com/ai-maker-lab/HachimoDock.git
+git remote set-url --push upstream DISABLED_no_push_to_upstream
+git fetch upstream --tags
+```
 
 查看适配相对原程序改了什么：
 
