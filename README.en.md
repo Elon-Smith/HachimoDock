@@ -1,3 +1,10 @@
+> [!NOTE]
+> **This is an unofficial fork of [ai-maker-lab/HachimoDock](https://github.com/ai-maker-lab/HachimoDock). It is not an official release and is not endorsed by the original project.**
+>
+> This fork ports HachimoDock to the **ESP32-P4-GY core board with the YDP430BT009-V1 4.3-inch MIPI touch display** (the primary target), keeps a port for the Waveshare ESP32-P4-Pico with the same display, and adds an on-screen back button. Hardware notes are in Chinese: [GY430](docs/hardware/GY430.md), [Pico430](docs/hardware/PICO430.md), [back button](docs/hardware/SOFT_BACK.md), [porting notes](docs/PORTING.md).
+>
+> The changes in this fork are distributed under the original [HachimoDock Project License](LICENSE), for non-commercial use only. The rest of this page is the original project's README; its download links and release packages are the official builds and do not include this port. Please report port-specific issues in this repository.
+
 # HachimoDock
 
 **Bring your AI assistant, voice controls and everyday tools to your desk.**

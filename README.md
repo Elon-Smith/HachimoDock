@@ -1,3 +1,15 @@
+> [!NOTE]
+> **这是 [ai-maker-lab/HachimoDock](https://github.com/ai-maker-lab/HachimoDock) 的非官方移植分支（fork），不是官方版本，也未获原项目背书。**
+>
+> 本分支把 HachimoDock 移植到 **ESP32-P4-GY 核心板 + YDP430BT009-V1 4.3 寸 MIPI 触控屏**（主力板型），同时保留微雪 ESP32-P4-Pico 配同款屏的适配，并增加了触屏返回键。
+>
+> - GY430 首刷、TF 卡与接线：[docs/hardware/GY430.md](docs/hardware/GY430.md)
+> - Pico430：[docs/hardware/PICO430.md](docs/hardware/PICO430.md)
+> - 触屏返回键：[docs/hardware/SOFT_BACK.md](docs/hardware/SOFT_BACK.md)
+> - 与原程序的关系、改动清单和跟进上游的方法：[docs/PORTING.md](docs/PORTING.md)
+>
+> 本分支的修改沿用原项目的 [HachimoDock 项目许可证](LICENSE)，仅限非商业用途。下文是原项目的说明，其中的下载链接和发行包是原项目的官方版本，不包含本分支的适配；本分支的适配问题请在本仓库反馈。
+
 <div align="center">
   <img src="assets/hachimodock-mark.png" width="112" alt="HachimoDock（哈基米机）logo" />
   <h1>HachimoDock（哈基米机）</h1>
