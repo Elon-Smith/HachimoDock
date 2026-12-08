@@ -10,11 +10,16 @@ not confirm itself. First-time flashing of a blank board is ydp430_flash.py.
       --board <boardDeviceId> --image <new firmware.bin>
       --running-image <firmware.bin the board runs now> --output-dir <new dir>
 
+Without the running image, give its ELF digest with --running-elf instead.
+`--identity` reads the board's debug/identity reply, which names that digest
+(appElfSha256), and changes nothing.
+
 The port is found by the USB bridge serial number, never by COM number.
 """
 import argparse
 import hashlib
 import json
+import re
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -36,14 +41,21 @@ def describe_image(app):
 
 
 def make_plan(image, running, ports, board):
-    """Everything the update will use. Raises ValueError when it must not start."""
-    candidate, current = describe_image(image), describe_image(running)
+    """Everything the update will use. Raises ValueError when it must not start.
+
+    `running` is the image the board runs now, or that image's ELF SHA-256 as
+    64 lowercase hex digits.
+    """
+    candidate = describe_image(image)
+    running_elf = running if isinstance(running, str) else describe_image(running)["elf"]
+    if not re.fullmatch(r"[0-9a-f]{64}", running_elf):
+        raise ValueError("The running ELF digest must be 64 lowercase hex digits")
     plan = {"port": list(ports), "board": board, "version": candidate["version"],
             "imageSha256": candidate["sha256"], "imageBytes": candidate["bytes"],
-            "expectedRunningElf": current["elf"], "candidateElf": candidate["elf"]}
+            "expectedRunningElf": running_elf, "candidateElf": candidate["elf"]}
     if len(ports) != 1:
         raise ValueError("Expected exactly one port with that USB serial number, found %d" % len(ports))
-    if candidate["elf"] == current["elf"]:
+    if candidate["elf"] == running_elf:
         raise ValueError("The image is the one the board is said to run already")
     return plan
 
@@ -51,10 +63,14 @@ def make_plan(image, running, ports, board):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--usb-serial", required=True, help="serial number of the board's USB bridge")
-    parser.add_argument("--board", required=True, help="boardDeviceId the board must report")
-    parser.add_argument("--image", type=Path, required=True)
-    parser.add_argument("--running-image", type=Path, required=True)
-    parser.add_argument("--output-dir", type=Path, required=True, help="new directory for the before/after records")
+    parser.add_argument("--identity", action="store_true",
+                        help="print the board's debug/identity reply and exit; nothing is written")
+    parser.add_argument("--board", help="boardDeviceId the board must report")
+    parser.add_argument("--image", type=Path)
+    running = parser.add_mutually_exclusive_group()
+    running.add_argument("--running-image", type=Path)
+    running.add_argument("--running-elf", help="appElfSha256 of the firmware the board runs now")
+    parser.add_argument("--output-dir", type=Path, help="new directory for the before/after records")
     parser.add_argument("--dry-run", action="store_true", help="check the files and find the port; open nothing")
     args = parser.parse_args()
 
@@ -62,8 +78,23 @@ def main():
     import preserving_ota
 
     ports = [p.device for p in comports() if p.serial_number == args.usb_serial]
+    if args.identity:
+        if len(ports) != 1:
+            raise SystemExit("Expected exactly one port with that USB serial number, found %d" % len(ports))
+        link = preserving_ota.Link(ports[0])
+        try:
+            print(json.dumps(link.request("debug/identity", {}, "debug/identity"), indent=2, ensure_ascii=False))
+        finally:
+            link.s.close()
+        return
+    missing = [name for name in ("board", "image", "output_dir") if getattr(args, name) is None]
+    if missing or not (args.running_image or args.running_elf):
+        parser.error("an update needs --board, --image, --output-dir and --running-image or --running-elf")
+
     try:
-        plan = make_plan(args.image.read_bytes(), args.running_image.read_bytes(), ports, args.board)
+        plan = make_plan(args.image.read_bytes(),
+                         args.running_elf if args.running_elf else args.running_image.read_bytes(),
+                         ports, args.board)
     except ValueError as error:
         raise SystemExit(str(error))
     print(json.dumps(plan, indent=2))

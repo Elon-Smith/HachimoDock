@@ -44,6 +44,21 @@ def test_update_refuses_the_image_already_running():
         ydp430_usb_update.make_plan(image, image, ["COM7"], "board")
 
 
+def test_running_firmware_can_be_named_by_its_elf_digest():
+    new = app_image("0.7.132-p4-r321-gy430", 0x11)
+    plan = ydp430_usb_update.make_plan(new, "22" * 32, ["COM7"], "p4-0123456789ab")
+    assert plan["expectedRunningElf"] == "22" * 32
+    assert plan["candidateElf"] == "11" * 32
+    with pytest.raises(ValueError, match="already"):
+        ydp430_usb_update.make_plan(new, "11" * 32, ["COM7"], "board")
+
+
+@pytest.mark.parametrize("digest", ["", "22" * 31, "AA" * 32, "zz" * 32])
+def test_running_elf_digest_must_be_lowercase_sha256(digest):
+    with pytest.raises(ValueError, match="64 lowercase hex"):
+        ydp430_usb_update.make_plan(app_image("v", 1), digest, ["COM7"], "board")
+
+
 def test_update_refuses_a_file_too_short_to_be_an_application():
     with pytest.raises(ValueError, match="Not an application image"):
         ydp430_usb_update.make_plan(b"\xe9" * 100, app_image("v", 2), ["COM7"], "board")
