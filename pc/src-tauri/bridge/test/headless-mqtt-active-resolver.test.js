@@ -662,3 +662,79 @@ test("SessionMetricsTracker preserves ordered working and terminal events", () =
   const coldBootstrap = tracker.sessionEvents("codex");
   assert.deepEqual(coldBootstrap.events, []);
 });
+
+test("Claude hook cards title pasted prompts with the user's words", () => {
+  const pasted = buildClaudeHookDisplay({
+    prompt: '<pasted_content id="5840">\n设备开机后显示一个配置页面\n</pasted_content>',
+  }, "working", "UserPromptSubmit");
+  assert.equal(pasted.title, "设备开机后显示一个配置页面");
+  assert.equal(pasted.content, "正在思考");
+});
+
+test("Claude hook and transcript updates share one session title and step text", () => {
+  const tracker = new SessionMetricsTracker();
+  const now = Date.now();
+  const base = { source: "claude-code", sessionId: "desktop-session" };
+  tracker.apply({
+    ...base, channel: "clawd-hook", event: "UserPromptSubmit", state: "working",
+    sessionTitle: "按这个需求改",
+    display: { title: "按这个需求改", content: "正在思考" },
+  }, now);
+  // A silent tool step from hooks alone keeps its own text.
+  const silentTool = tracker.apply({
+    ...base, channel: "clawd-hook", event: "PreToolUse", state: "working",
+    display: { title: "", content: "正在执行 Read" },
+  }, now + 1);
+  assert.equal(silentTool.display.title, "按这个需求改");
+  assert.equal(silentTool.display.content, "正在执行 Read");
+
+  // The transcript knows the session's name in Claude and Claude's own words.
+  tracker.apply({
+    ...base, channel: "claude-log", event: "claude:tool_use", state: "working",
+    sessionTitle: "墨水屏配置页", sessionTitleExplicit: true,
+    display: { title: "墨水屏配置页", content: "先看配置页的入口。", step: "text" },
+  }, now + 2);
+  const hookStep = tracker.apply({
+    ...base, channel: "clawd-hook", event: "PreToolUse", state: "working",
+    display: { title: "", content: "正在执行 Bash" },
+  }, now + 3);
+  assert.equal(hookStep.display.title, "墨水屏配置页");
+  assert.equal(hookStep.display.content, "先看配置页的入口。");
+
+  // A new prompt clears the step text but keeps Claude's session name.
+  const nextPrompt = tracker.apply({
+    ...base, channel: "clawd-hook", event: "UserPromptSubmit", state: "working",
+    sessionTitle: "再加一个按钮",
+    display: { title: "再加一个按钮", content: "正在思考" },
+  }, now + 4);
+  assert.equal(nextPrompt.display.title, "墨水屏配置页");
+  const nextTool = tracker.apply({
+    ...base, channel: "clawd-hook", event: "PreToolUse", state: "working",
+    display: { title: "", content: "正在执行 Edit" },
+  }, now + 5);
+  assert.equal(nextTool.display.content, "正在执行 Edit");
+  const [session] = tracker.sessionStatuses("claude-code", now + 5);
+  assert.equal(session.title, "墨水屏配置页");
+});
+
+test("Claude transcript placeholder titles do not replace a known title", () => {
+  const tracker = new SessionMetricsTracker();
+  const now = Date.now();
+  const base = { source: "claude-code", sessionId: "joined-session" };
+  tracker.apply({
+    ...base, channel: "clawd-hook", event: "UserPromptSubmit", state: "working",
+    display: { title: "修复登录报错", content: "正在思考" },
+  }, now);
+  const joined = tracker.apply({
+    ...base, channel: "claude-log", event: "claude:tool_result", state: "working",
+    sessionTitle: "Claude 会话",
+    display: { title: "Claude 会话", content: "正在思考", titleFallback: true },
+  }, now + 1);
+  assert.equal(joined.display.title, "修复登录报错");
+
+  const fresh = new SessionMetricsTracker().apply({
+    ...base, channel: "claude-log", event: "claude:tool_result", state: "working",
+    display: { title: "Claude 会话", content: "正在思考", titleFallback: true },
+  }, now);
+  assert.equal(fresh.display.title, "Claude 会话");
+});

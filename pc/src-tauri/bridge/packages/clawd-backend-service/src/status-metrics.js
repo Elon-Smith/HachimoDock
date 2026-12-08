@@ -24,6 +24,41 @@ const TOOL_ERROR_EVENTS = new Set([
   "AfterToolError",
   "tool_error",
 ]);
+// Claude reaches the device twice: instantly through hooks and about a second
+// later through its transcript. Both feed one session record, so these keep the
+// card from flipping between the two sources' titles and step text.
+const CLAUDE_TURN_EDGE_EVENTS = new Set([
+  "UserPromptSubmit",
+  "claude:user_message",
+  "Stop",
+  "StopFailure",
+  "claude:assistant_message",
+  "SessionStart",
+  "SessionEnd",
+]);
+const CLAUDE_HOOK_STEP_EVENTS = new Set(["PreToolUse", "PostToolUse", "SubagentStart", "SubagentStop"]);
+
+function applyClaudeSessionDisplay(record, payload) {
+  const explicitTitle = payload.sessionTitleExplicit === true && typeof payload.sessionTitle === "string"
+    ? payload.sessionTitle.trim()
+    : "";
+  if (explicitTitle) record.claudeAppTitle = explicitTitle;
+  const display = payload.display && typeof payload.display === "object" ? payload.display : null;
+  if (CLAUDE_TURN_EDGE_EVENTS.has(payload.event)) record.claudeStepText = "";
+  const content = typeof display?.content === "string" ? display.content.trim() : "";
+  if (display?.step === "text" && content) record.claudeStepText = content;
+  if (!display) return payload;
+
+  // Hooks carry no title after the prompt and never see Claude's words between
+  // tools; the transcript knows the session name Claude shows and those words.
+  const ownTitle = typeof display.title === "string" && display.titleFallback !== true ? display.title.trim() : "";
+  const title = record.claudeAppTitle || ownTitle || record.displayTitle || display.title || "";
+  const stepContent = CLAUDE_HOOK_STEP_EVENTS.has(payload.event) && record.claudeStepText
+    ? record.claudeStepText
+    : display.content;
+  if (title === display.title && stepContent === display.content) return payload;
+  return { ...payload, display: { ...display, title, content: stepContent } };
+}
 
 function readFiniteNumber(...values) {
   for (const value of values) {
@@ -197,6 +232,9 @@ class SessionMetricsTracker {
         content: progress && !workbuddyContent && prompt && turnId === prompt.turnId
           ? prompt.content : payload.display.content,
       } };
+    }
+    if (source === "claude-code" && scope.startsWith("session:") && !preserveTerminalState) {
+      payload = applyClaudeSessionDisplay(record, payload);
     }
     const display = payload.display && typeof payload.display === "object" ? payload.display : null;
     const displayTitle = typeof display?.title === "string" ? display.title.trim() : "";

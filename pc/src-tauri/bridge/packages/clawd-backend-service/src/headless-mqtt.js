@@ -27,6 +27,7 @@ const {
   readRuntimePort,
   writeRuntimeConfig,
 } = require("../../../hooks/server-config");
+const { promptDisplayText } = require("../../../agents/claude-prompt-text");
 const { SessionMetricsTracker } = require("./status-metrics");
 
 const APP_NAME = "clawd-status-bridge";
@@ -1624,7 +1625,9 @@ function firstHookLine(value, maxLength = 120) {
 }
 
 function buildClaudeHookDisplay(payload, status, event) {
-  const prompt = compactHookText(payload?.prompt, 1200);
+  // Claude Desktop wraps pastes and context around the prompt; title the
+  // card with the user's own words instead of a wrapper tag.
+  const prompt = compactHookText(promptDisplayText(payload?.prompt), 1200);
   const finalMessage = compactHookText(payload?.last_assistant_message, 2400);
   const notification = compactHookText(payload?.message, 600);
   const explicitTitle = compactHookText(payload?.session_title, 160);
@@ -2203,6 +2206,7 @@ function startClaudeLogMonitor(config) {
         event: event || undefined,
         sessionId,
         sessionTitle: extra && typeof extra.sessionTitle === "string" ? extra.sessionTitle : undefined,
+        sessionTitleExplicit: extra?.sessionTitleExplicit === true || undefined,
         cwd: extra && typeof extra.cwd === "string" ? extra.cwd : undefined,
         display: extra && extra.display && typeof extra.display === "object" ? extra.display : undefined,
         session: extra && extra.session && typeof extra.session === "object" ? extra.session : undefined,

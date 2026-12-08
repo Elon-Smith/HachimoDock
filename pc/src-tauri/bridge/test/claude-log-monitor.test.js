@@ -518,3 +518,126 @@ test("ClaudeLogMonitor start baselines existing history before incremental polli
     fs.rmSync(home, { recursive: true, force: true });
   }
 });
+
+test("promptDisplayText keeps the user's words and drops app wrappers", () => {
+  const { promptDisplayText } = require("../agents/claude-prompt-text");
+  assert.equal(
+    promptDisplayText('<pasted_content id="5840">\n设备开机后显示一个配置页面\n</pasted_content>\n按这个需求改'),
+    "按这个需求改",
+  );
+  assert.equal(
+    promptDisplayText('<pasted_content id="5840">\n设备开机后显示一个配置页面\n</pasted_content>'),
+    "设备开机后显示一个配置页面",
+  );
+  // A hook prompt is cut at a fixed length and may lose the end tag.
+  assert.equal(promptDisplayText('<pasted_content id="1">设备开机后显示'), "设备开机后显示");
+  assert.equal(
+    promptDisplayText("<system-reminder>\nNote: a file changed\n</system-reminder>\n修复标题"),
+    "修复标题",
+  );
+  assert.equal(
+    promptDisplayText("<task-notification><task-id>a1</task-id><summary>done</summary></task-notification>"),
+    "",
+  );
+  assert.equal(
+    promptDisplayText("<command-message>compact</command-message>\n<command-name>/compact</command-name>\n<command-args></command-args>"),
+    "/compact",
+  );
+  assert.equal(promptDisplayText("比较 a<b 和 c>d"), "比较 a<b 和 c>d");
+});
+
+test("ClaudeLogMonitor titles cards with Claude's session name and shows step text", () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "claude-log-monitor-steps-"));
+  try {
+    const root = path.join(home, ".claude", "projects");
+    const file = path.join(root, "-tmp-steps", "session-steps.jsonl");
+    const base = { sessionId: "session-steps", cwd: "/tmp/steps" };
+    writeJsonl(file, [
+      { ...base, type: "user", message: { role: "user", content: '<pasted_content id="5840">\n配置页面需求\n</pasted_content>' } },
+      // Each block of a step is its own line; all carry the step's stop_reason.
+      { ...base, type: "assistant", message: { id: "m1", role: "assistant", stop_reason: "tool_use", content: [{ type: "thinking", thinking: "", signature: "x" }] } },
+      { ...base, type: "assistant", message: { id: "m1", role: "assistant", stop_reason: "tool_use", content: [{ type: "tool_use", id: "t1", name: "Read", input: {} }] } },
+      { ...base, type: "user", toolUseResult: {}, message: { role: "user", content: [{ type: "tool_result", tool_use_id: "t1", content: "posted contact id = 42" }] } },
+      { type: "custom-title", customTitle: "墨水屏配置页", sessionId: "session-steps" },
+      { ...base, type: "user", isMeta: true, message: { role: "user", content: "Base directory for this skill" } },
+      { ...base, type: "assistant", message: { id: "m2", role: "assistant", stop_reason: "tool_use", content: [{ type: "text", text: "先看配置页的入口。" }] } },
+      { ...base, type: "assistant", message: { id: "m2", role: "assistant", stop_reason: "tool_use", content: [{ type: "tool_use", id: "t2", name: "Bash", input: {} }] } },
+      { ...base, type: "user", toolUseResult: {}, message: { role: "user", content: [{ type: "tool_result", tool_use_id: "t2", content: "ok" }] } },
+      { ...base, type: "assistant", message: { id: "m3", role: "assistant", stop_reason: "tool_use", content: [{ type: "tool_use", id: "t3", name: "Grep", input: {} }] } },
+      { ...base, type: "user", toolUseResult: {}, message: { role: "user", content: [{ type: "tool_result", tool_use_id: "t3", content: "ok" }] } },
+      // Claude Desktop records its progress note as a thinking block with text.
+      { ...base, type: "assistant", message: { id: "m4", role: "assistant", stop_reason: "tool_use", content: [{ type: "thinking", thinking: "", signature: "x" }] } },
+      { ...base, type: "assistant", message: { id: "m4", role: "assistant", stop_reason: "tool_use", content: [{ type: "thinking", thinking: "接着查按钮事件。", signature: "y" }] } },
+      { ...base, type: "assistant", message: { id: "m4", role: "assistant", stop_reason: "tool_use", content: [{ type: "tool_use", id: "t4", name: "Grep", input: {} }] } },
+      { ...base, type: "assistant", message: { id: "m5", role: "assistant", stop_reason: "end_turn", content: [{ type: "thinking", thinking: "收尾。", signature: "z" }] } },
+      { ...base, type: "assistant", message: { id: "m5", role: "assistant", stop_reason: "end_turn", content: [{ type: "text", text: "入口已经改好。" }] } },
+    ]);
+
+    const events = [];
+    const monitor = new ClaudeLogMonitor({
+      PROJECTS_ROOT: root,
+      INITIAL_TAIL_BYTES: 0,
+      PROCESS_NAMES_UNIX: [],
+      PROCESS_NAMES_WIN: [],
+    }, (_sessionId, state, event, extra) => events.push({ state, event, extra }));
+    monitor.pollSessions();
+
+    // Identical consecutive cards are only deduplicated within one millisecond.
+    const cards = events.map(({ state, event, extra }) => [
+      event, state, extra.display.title, extra.display.content, extra.display.step || "",
+    ]).filter((card, index, all) => index === 0 || JSON.stringify(card) !== JSON.stringify(all[index - 1]));
+    assert.deepEqual(cards, [
+      ["claude:user_message", "working", "配置页面需求", "正在思考", ""],
+      ["claude:tool_use", "working", "配置页面需求", "正在思考", ""],
+      ["claude:tool_use", "working", "配置页面需求", "正在执行 Read", "tool"],
+      ["claude:tool_result", "working", "配置页面需求", "正在执行 Read", "tool"],
+      ["claude:tool_use", "working", "墨水屏配置页", "先看配置页的入口。", "text"],
+      ["claude:tool_result", "working", "墨水屏配置页", "先看配置页的入口。", "text"],
+      // A later silent step keeps Claude's last words rather than a bare tool name.
+      ["claude:tool_use", "working", "墨水屏配置页", "先看配置页的入口。", "text"],
+      ["claude:tool_result", "working", "墨水屏配置页", "先看配置页的入口。", "text"],
+      ["claude:tool_use", "working", "墨水屏配置页", "先看配置页的入口。", "text"],
+      ["claude:tool_use", "working", "墨水屏配置页", "接着查按钮事件。", "text"],
+      // The final answer's thinking line waits for the reply text.
+      ["claude:assistant_message", "done", "墨水屏配置页", "入口已经改好。", ""],
+    ]);
+    const last = events[events.length - 1].extra;
+    assert.equal(last.sessionTitleExplicit, true);
+    assert.equal(last.messages.lastUser, "配置页面需求");
+    assert.equal(last.messages.userMessageCount, 1);
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("ClaudeLogMonitor joining a turn midway never titles the card with tool output", () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "claude-log-monitor-join-"));
+  try {
+    const root = path.join(home, ".claude", "projects");
+    const file = path.join(root, "-tmp-join", "session-join.jsonl");
+    const base = { sessionId: "session-join", cwd: "/tmp/join" };
+    writeJsonl(file, [
+      { ...base, type: "user", toolUseResult: {}, message: { role: "user", content: [{ type: "tool_result", tool_use_id: "t1", content: "posted contact id = 42" }] } },
+      { ...base, type: "user", message: { role: "user", content: "下一步做什么" } },
+    ]);
+
+    const events = [];
+    const monitor = new ClaudeLogMonitor({
+      PROJECTS_ROOT: root,
+      INITIAL_TAIL_BYTES: 0,
+      PROCESS_NAMES_UNIX: [],
+      PROCESS_NAMES_WIN: [],
+    }, (_sessionId, state, event, extra) => events.push({ state, event, extra }));
+    monitor.pollSessions();
+
+    assert.equal(events[0].event, "claude:tool_result");
+    assert.equal(events[0].extra.display.title, "Claude 会话");
+    assert.equal(events[0].extra.display.titleFallback, true);
+    assert.equal(events[0].extra.messages.lastUser, "");
+    // The placeholder is not kept: the next real prompt names the session.
+    assert.equal(events[1].extra.display.title, "下一步做什么");
+    assert.equal(events[1].extra.display.titleFallback, undefined);
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});

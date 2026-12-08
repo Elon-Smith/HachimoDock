@@ -2,7 +2,7 @@
 
 /*
  * [Input] Claude Code/Desktop transcript JSONL plus process availability.
- * [Output] Per-session lifecycle cards with restart-safe, deduplicated cumulative token usage, current-day Agent totals, and latest-turn context fields.
+ * [Output] Per-session lifecycle cards titled with Claude's own session name and showing Claude's latest step text, with restart-safe, deduplicated cumulative token usage, current-day Agent totals, and latest-turn context fields.
  * [Pos] Claude transcript monitor worker used by the managed status bridge.
  * [Sync] If Claude transcript or token aggregation semantics change, update `pc/.folder.md`.
  */
@@ -13,6 +13,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const defaults = require("./claude-code");
+const { promptDisplayText } = require("./claude-prompt-text");
 
 const MAX_MESSAGE_PREVIEW = 240;
 const MAX_DISPLAY_TITLE = 22;
@@ -28,6 +29,7 @@ const DAILY_TOKEN_FIELDS = [
 const TEXT_THINKING = "\u6b63\u5728\u601d\u8003";
 const TEXT_REPLYING = "\u6b63\u5728\u56de\u590d";
 const TEXT_DONE = "\u5df2\u5b8c\u6210";
+const TEXT_RUNNING_TOOL = "\u6b63\u5728\u6267\u884c";
 const TEXT_SESSION_FALLBACK = "Claude \u4f1a\u8bdd";
 
 function readNumber(value) {
@@ -114,6 +116,60 @@ function extractMessageText(obj) {
   if (typeof obj.text === "string") return compactText(obj.text);
   if (typeof obj.summary === "string") return compactText(obj.summary);
   return "";
+}
+
+function messageContent(obj) {
+  if (!obj || typeof obj !== "object") return null;
+  if (typeof obj.content === "string" || Array.isArray(obj.content)) return obj.content;
+  const message = obj.message && typeof obj.message === "object" ? obj.message : null;
+  return message ? message.content : null;
+}
+
+// Tool output is recorded as a user-role line. It is not something the user
+// said, so it must never become a title or restart the card's text.
+function isToolResultLine(obj) {
+  if (obj && obj.toolUseResult !== undefined) return true;
+  const content = messageContent(obj);
+  return Array.isArray(content)
+    && content.some((item) => item && typeof item === "object" && item.type === "tool_result");
+}
+
+// Lines the app writes on the user's behalf: skill bodies, compaction
+// summaries, local command caveats. They neither start a turn nor name it.
+function isGeneratedUserLine(obj) {
+  return Boolean(obj && (obj.isMeta === true || obj.isCompactSummary === true || obj.isVisibleInTranscriptOnly === true));
+}
+
+function userPromptText(obj) {
+  const content = messageContent(obj);
+  const raw = typeof content === "string"
+    ? content
+    : Array.isArray(content)
+      ? content
+        .filter((item) => item && typeof item === "object" && item.type === "text" && typeof item.text === "string")
+        .map((item) => item.text)
+        .join("\n")
+      : "";
+  return compactText(promptDisplayText(raw));
+}
+
+// Claude keeps its private reasoning as an empty, signed thinking block. A
+// thinking block that does carry text is the progress note Claude Desktop shows
+// the user between tools, so it may stand in for step text.
+function thinkingText(obj) {
+  const content = messageContent(obj);
+  if (!Array.isArray(content)) return "";
+  return compactText(content
+    .filter((item) => item && typeof item === "object" && item.type === "thinking" && typeof item.thinking === "string")
+    .map((item) => item.thinking)
+    .join(" "));
+}
+
+function firstToolUseName(obj) {
+  const content = messageContent(obj);
+  if (!Array.isArray(content)) return "";
+  const tool = content.find((item) => item && typeof item === "object" && item.type === "tool_use");
+  return tool && typeof tool.name === "string" ? compactText(tool.name, 40) : "";
 }
 
 // An assistant turn that calls a tool is NOT finished — the agent keeps working
@@ -304,16 +360,25 @@ class ClaudeLogMonitor {
 
   ensureTitle(entry) {
     if (entry.sessionTitle) return entry.sessionTitle;
-    const fallback = firstLine(entry.firstUserMessage || entry.lastUserMessage || TEXT_SESSION_FALLBACK, 28);
-    entry.sessionTitle = fallback || TEXT_SESSION_FALLBACK;
-    return entry.sessionTitle;
+    const fromPrompt = firstLine(entry.firstUserMessage || entry.lastUserMessage || "", 28);
+    if (fromPrompt) entry.sessionTitle = fromPrompt;
+    // The placeholder is not stored, so a prompt seen later can still name the session.
+    return entry.sessionTitle || TEXT_SESSION_FALLBACK;
   }
 
   buildDisplay(entry, state, event) {
     const title = compactText(this.ensureTitle(entry), MAX_DISPLAY_TITLE);
+    // Joining a session mid-turn leaves only the placeholder; let a known title win.
+    const titleFallback = !entry.sessionTitle;
     let content = "";
+    let step;
     if (event === "claude:user_message") {
       content = TEXT_THINKING;
+    } else if (event === "claude:tool_use" || event === "claude:tool_result") {
+      // Between tools, show what Claude last said it is doing, or the tool.
+      content = entry.stepDisplay || TEXT_THINKING;
+      if (entry.stepText) step = "text";
+      else if (entry.stepDisplay) step = "tool";
     } else if (event === "claude:assistant_message") {
       content = entry.lastAgentMessage || TEXT_DONE;
     } else if (state === "speaking") {
@@ -332,6 +397,8 @@ class ClaudeLogMonitor {
       content,
       status: state,
       event,
+      ...(step ? { step } : {}),
+      ...(titleFallback ? { titleFallback: true } : {}),
       updatedAtMs: Date.now(),
     };
   }
@@ -342,6 +409,8 @@ class ClaudeLogMonitor {
     return {
       cwd: entry.cwd || "",
       sessionTitle: this.ensureTitle(entry),
+      // The name Claude shows for this session outranks one guessed from a prompt.
+      sessionTitleExplicit: entry.titleSource === "app",
       display,
       session: {
         id: entry.sessionId,
@@ -524,6 +593,26 @@ class ClaudeLogMonitor {
     return visible;
   }
 
+  // Claude records the session name it shows in its own list as `custom-title`.
+  readTitleLine(obj, entry) {
+    if (obj.type === "custom-title") {
+      const title = compactText(obj.customTitle, 120);
+      if (title) {
+        entry.sessionTitle = title;
+        entry.titleSource = "app";
+      }
+      return true;
+    }
+    if (obj.type === "summary" && typeof obj.summary === "string" && obj.summary.trim()) {
+      if (entry.titleSource !== "app") {
+        entry.sessionTitle = compactText(obj.summary, 120);
+        entry.titleSource = "summary";
+      }
+      return true;
+    }
+    return false;
+  }
+
   processLine(line, entry) {
     let obj;
     try {
@@ -543,21 +632,25 @@ class ClaudeLogMonitor {
     const eventTimestampMs = readTimestampMs(obj.timestamp) || Date.now();
     this.accumulateEntryDailyTokenUsage(entry, usage, obj, eventTimestampMs);
 
-    if (type === "summary" && typeof obj.summary === "string" && obj.summary.trim()) {
-      entry.sessionTitle = compactText(obj.summary, 120);
-      return;
-    }
+    if (this.readTitleLine(obj, entry)) return;
 
     if (type === "user" || role === "user") {
-      const message = extractMessageText(obj);
+      if (isGeneratedUserLine(obj)) return;
+      entry.lastState = "working";
+      entry.lastEventTime = Date.now();
+      if (isToolResultLine(obj)) {
+        this.emit(entry, "working", "claude:tool_result");
+        return;
+      }
+      const message = userPromptText(obj);
       if (message) {
         entry.lastUserMessage = message;
         if (!entry.firstUserMessage) entry.firstUserMessage = message;
         if (!entry.sessionTitle) entry.sessionTitle = firstLine(message, 28);
       }
+      entry.stepText = "";
+      entry.stepDisplay = "";
       entry.userMessageCount = (entry.userMessageCount || 0) + 1;
-      entry.lastState = "working";
-      entry.lastEventTime = Date.now();
       this.emit(entry, "working", "claude:user_message");
       return;
     }
@@ -572,8 +665,19 @@ class ClaudeLogMonitor {
       // (which can exceed the board's done-hold on a slow tool/step). Only a
       // terminal assistant text (no tool_use) marks the task as done.
       if (messageHasToolUse(obj)) {
+        // Claude writes each block of a step as its own line. Its words stay on
+        // the card until it says something new; a silent step names its tool.
+        const words = message || thinkingText(obj);
+        if (words) entry.stepText = words;
+        const toolName = firstToolUseName(obj);
+        if (entry.stepText) entry.stepDisplay = entry.stepText;
+        else if (toolName) entry.stepDisplay = `${TEXT_RUNNING_TOOL} ${toolName}`;
         entry.lastState = "working";
         this.emit(entry, "working", "claude:tool_use");
+      } else if (!message) {
+        // The thinking line of a final answer comes before its text. Finishing
+        // here would show the previous step's words as the reply.
+        return;
       } else {
         entry.lastState = "done";
         this.emit(entry, "done", "claude:assistant_message");
@@ -602,6 +706,9 @@ class ClaudeLogMonitor {
       lastUserMessage: "",
       lastAgentMessage: "",
       lastDisplayContent: "",
+      titleSource: "",
+      stepText: "",
+      stepDisplay: "",
       userMessageCount: 0,
       agentMessageCount: 0,
       lastEmitFingerprint: "",
@@ -619,6 +726,7 @@ class ClaudeLogMonitor {
     }
     if (!obj || typeof obj !== "object") return;
     entry.sessionId = extractSessionId(obj, entry.sessionId);
+    this.readTitleLine(obj, entry);
     const usage = extractTokenUsage(obj);
     accumulateTokenUsage(entry, usage, obj);
     const timestamp = readTimestampMs(obj.timestamp) || Date.now();
