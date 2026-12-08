@@ -19,7 +19,7 @@
 | 标签 `pico430-verified-softback-20261202` | Pico 上验证过返回键的固件所对应的提交 |
 | 标签 `archive/*` | 整理前的旧分支位置，只作留档 |
 
-公开仓库只带两个 `*-verified-r321-*` 标签，其余标签只在维护者本地。从公开仓库克隆后，先加上原程序远端并取回上游标签，下面的命令和同步步骤才能照做：
+公开仓库只带两个 `*-verified-r321-*` 标签和 `gy430-verified-keys-20261208`，其余标签只在维护者本地。从公开仓库克隆后，先加上原程序远端并取回上游标签，下面的命令和同步步骤才能照做：
 
 ```powershell
 git remote add upstream https://github.com/ai-maker-lab/HachimoDock.git
