@@ -3624,11 +3624,7 @@ __attribute__((optimize("Oz"))) void pet_p4_add_component_capabilities(cJSON *ca
   if (pet_accessory_ready()) cJSON_AddStringToObject(capabilities,"widgetBleAccessory","p4-ble-read-v1");
 #endif
   if (pet_p4_audio_ready()) cJSON_AddStringToObject(capabilities, "widgetMicLevel", "microphone-level-v1");
-#if PET_P4_GY430
-  cJSON_AddBoolToObject(capabilities, "inputDoublePress", false);
-#else
   cJSON_AddBoolToObject(capabilities, "inputDoublePress", true);
-#endif
 #if PET_P4_SYSTEM_WIFI
   if (pet_p4_is_wifi6_hardware()) {
     cJSON_AddBoolToObject(capabilities, "systemSettings", true);
@@ -3762,11 +3758,7 @@ __attribute__((optimize("Oz"))) void pet_p4_send_hello_for_board(const char *boa
   cJSON_AddBoolToObject(capabilities, "voice", audio_ready);
   cJSON_AddBoolToObject(capabilities, "stats", true);
   cJSON_AddBoolToObject(capabilities, "inputs", true);
-#if PET_P4_GY430
-  cJSON_AddBoolToObject(capabilities, "inputConfig", false);
-#else
   cJSON_AddBoolToObject(capabilities, "inputConfig", true);
-#endif
   cJSON_AddBoolToObject(capabilities, "diagnostics", true);
   cJSON_AddBoolToObject(capabilities, "resetReporting", true);
   cJSON_AddBoolToObject(capabilities, "audio", audio_ready || audio_playback_ready);
@@ -3958,7 +3950,6 @@ __attribute__((optimize("Oz"))) void pet_p4_send_hello_for_board(const char *boa
   cJSON_AddBoolToObject(features, "safeReboot", true);
   cJSON_AddItemToObject(capabilities, "features", features);
 
-#if !PET_P4_GY430
   cJSON_AddNumberToObject(controls, "sw1", 50);
   cJSON_AddNumberToObject(controls, "sw2", 49);
   cJSON_AddNumberToObject(controls, "sw3", 5);
@@ -3967,7 +3958,6 @@ __attribute__((optimize("Oz"))) void pet_p4_send_hello_for_board(const char *boa
   cJSON_AddNumberToObject(controls, "encoderA", 2);
   cJSON_AddBoolToObject(controls, "activeLow", true);
   cJSON_AddBoolToObject(controls, "configPersistent", true);
-#endif
   cJSON_AddBoolToObject(controls, "touchscreen", touch_ready);
   cJSON_AddItemToObject(capabilities, "controls", controls);
 

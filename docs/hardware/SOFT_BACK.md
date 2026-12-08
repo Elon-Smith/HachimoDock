@@ -41,7 +41,7 @@ GY430 与 Pico430 没有接按键扩展板时，用屏幕左侧黑边里的返�
 
 - `firmware/main/pet_p4_soft_back.h`：命中区、图标像素、点击识别，纯函数。
 - `firmware/main/pet_p4_touch.c`：`touch_task` 在黑边屏蔽逻辑之前把原始触点交给识别器；`pet_p4_touch_process` 在主循环里执行返回。
-- `firmware/main/pet_p4_input.c`：`pet_p4_input_system_back()` 按页面执行返回。它不读取按键绑定，因为 GY 上按键子系统没有启动，Pico 上改绑 SW3 也不应影响屏幕返回键。
+- `firmware/main/pet_p4_input.c`：`pet_p4_input_system_back()` 按页面执行返回。它不读取按键绑定，因为改绑 SW3 不应影响屏幕返回键。
 - `firmware/main/pet_p4_lcd.c`：初始化清空黑边后画一次图标。画布帧只写面板第 80 至 719 行，不会擦掉它。
 
 返回事件以 `control`、`event` 均为 `screen.back` 的 `input/event` 上报，`action` 沿用 `page_back`、`media_stop`、`realtime_chat`。设置页内的返回与实体键一样直接交给设置页处理，不上报事件，只能从 `screenPage` 的变化看到。
