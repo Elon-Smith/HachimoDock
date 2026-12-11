@@ -60,8 +60,10 @@ git diff --stat upstream/main dev
 | `firmware/tools/ydp430_flash.py` | 首次完整烧录的实现，`gy430_flash.py` 和 `pico430_flash.py` 是只绑定板型的入口 |
 | `firmware/tools/ydp430_usb_update.py` | 已烧录过的板子通过 USB 换应用镜像，包住原程序的 `preserving_ota.py` |
 | `firmware/tools/ydp430_watch.py` | 实机验证时只读地记录页面、输入事件和健康计数 |
+| `firmware/tools/ydp430_upstream_check.py` | 合并上游发布前的只读检查：新发布、冲突、双方都改过的文件和高风险区 |
 | `firmware/tools/package_gy430.py`、`package_pico430.py`、`build_gy430_card.py` | 打包。两块板交付内容不同，各自一份 |
-| `firmware/tests/gy430_port_test.py`、`pico430_port_test.py`、`soft_back_test.py`、`ydp430_usb_tools_test.py` | 主机测试 |
+| `firmware/tests/gy430_port_test.py`、`pico430_port_test.py`、`soft_back_test.py`、`ydp430_usb_tools_test.py`、`ydp430_upstream_check_test.py` | 主机测试 |
+| `firmware/tests/ydp430_fork_guard_test.py` | 守护测试：检查原程序文件里的适配小段还在，合并后必跑 |
 | `docs/hardware/` | 两块板的说明、返回键说明、GY 接线图 |
 
 原程序的文件里只留开关包住的小段改动。`firmware/platformio.ini` 只多一行 `extra_configs`，`st7102.c` 只多一处 `#include`。改原程序文件时保持这个原则：新增的内容放进上面这些自有文件，原文件里只留调用点。
@@ -75,13 +77,40 @@ git diff --stat upstream/main dev
 
 ## 跟进原程序的新版本
 
-2026-12-02 已经同步到 0.1.282（固件 R321），`upstream/main` 现在是 `dev` 的祖先，之后的同步是普通合并：
+### 长期规则
 
-1. `git fetch upstream --tags`，在 `dev` 上 `git merge upstream/main`。冲突按“原程序的改动全收，适配的小段重新套上”处理。自有文件不会冲突。
-2. 把 `firmware/boards/ydp430.ini` 里的版本号改到新的固件版本。
-3. 原程序改了 `firmware/main/idf_component.yml` 或锁文件时，按下面“依赖锁”一节重新核对四个锁。
-4. 构建四个目标，复核 GY 的 3.5 MiB 应用槽余量。
-5. 跑主机测试，和 `upstream/main` 自身的失败集合对比。Pico 实机复验通过后 `main` 再前进。
+- 只跟原程序的发布标签（`v0.1.xxx`），不跟两次发布之间的提交。每月跑一次 `ydp430_upstream_check.py` 看有没有新发布；用不到的更新可以跳过，不必每版都追。
+- 只维护 GY。Pico 的目标和代码留在仓库里，但从 0.1.292 起同步时不再构建、不再实机验收，`pico430_port_test.py` 里只影响 Pico 的失败只记录、不阻塞。
+- 只用从本仓库构建的桌面端。原程序的官方安装包和本仓库的桌面端标识相同（`com.petmanager.desktop`），装上去会直接替换掉。误装了就重装本仓库的安装包；GY 固件会拒收不是 `pet_p4_gy430_runtime` 项目、版本号不以 `-gy430` 结尾的镜像（`pet_p4_ota.c`），不会被刷成原程序的通用固件。
+- 客户端和固件都没有自动更新：桌面端没有自更新，固件不会自己联网升级，设备升级都要在桌面端手动点。
+- 每个实机验证过的版本，把两个 GY 镜像和 `SHA256SUMS.txt` 存到 `D:\HachiBuild\images\<提交>\`，至少保留最近两版。USB 应用升级总是写另一个 OTA 槽，上一版留在原槽；出问题时用 `ydp430_usb_update.py` 写回上一版的归档镜像。
+
+### 同步步骤
+
+1. `git fetch upstream --tags`，然后 `python firmware/tools/ydp430_upstream_check.py` 列出没合并的发布，再对选中的标签跑 `python firmware/tools/ydp430_upstream_check.py v0.1.xxx`。报告给出试合并的冲突文件、双方都改过的文件、高风险区改动和建议的固件版本号。它只读，不动工作树和分支。
+2. 从 `dev` 拉出 `sync/v0.1.xxx`，`git merge v0.1.xxx`。冲突按“原程序的改动全收，适配的小段重新套上”处理。自有文件不会冲突。报告里的高风险区即使合并没有冲突也要逐个看。
+3. 把 `firmware/boards/ydp430.ini` 里的版本号改成报告建议的值。原程序改了 `idf_component.yml` 或锁文件时，按下面“依赖锁”一节重新核对四个锁。
+4. 按下面的验收清单逐项通过后，把同步分支并回 `dev`，`main` 快进，打标签 `gy430-verified-<固件修订>-<日期>`，在“同步记录”加一行。每次推送到 `origin` 前先确认。`upstream` 永不推送。
+
+以后如果出现大面积冲突，先确认合并基准是不是上一次同步到的那个上游提交（报告第一行会写出来）。
+
+### 验收清单
+
+| 阶段 | 内容 | 通过标准 |
+| --- | --- | --- |
+| 主机测试 | 适配测试（含守护测试）和上游 `firmware/tests` | 适配测试全过；上游测试的失败集合与上游标签自身一致 |
+| 固件构建 | `esp32_p4_gy430_v1`、`esp32_p4_gy430_v3`，两棵工作树同一干净提交 | 标识不带 `-dirty`，锁文件没被改写；应用小于 3.5 MiB 槽，记下余量 |
+| 桌面端 | 带两个 GY 镜像的安装包；桥接测试和 Rust 固件测试 | 失败集合不比上一版多 |
+| GY 实机 | USB 应用升级 | 亮屏；触控与两侧黑边；返回键；三颗按键；摇杆四向；配网保留；桌面端连接并显示按键设置；Claude 设备卡片。`ydp430_watch.py` 记录 10 分钟，故障复位不增加，触控错误为 0 |
+| 收尾 | 归档镜像、标签、GY430.md“实机状态”、同步记录 | — |
+
+### 同步记录
+
+| 日期 | 原程序 | 固件 | 适配提交 | 结果 |
+| --- | --- | --- | --- | --- |
+| 2026-12-02 | 0.1.282 | R321 | `e38360f` | GY、Pico 实机通过 |
+
+### 第一次同步
 
 第一次同步的做法留作参考。适配最初基于发布标签 `v0.1.265`，而原程序的发布提交不在它的主线上，直接合并会拿一个更早的共同祖先来比较，51 个文件冲突。改用 `v0.1.265` 作合并基准后只剩两个 `.folder.md` 需要手工处理：
 
@@ -115,7 +144,7 @@ git merge-tree --write-tree --merge-base=v0.1.265 dev upstream/main
 主机测试：
 
 ```powershell
-python -m pytest firmware/tests/soft_back_test.py firmware/tests/gy430_port_test.py firmware/tests/pico430_port_test.py firmware/tests/p4_input_logic_test.py firmware/tests/ydp430_usb_tools_test.py -q
+python -m pytest firmware/tests/ydp430_fork_guard_test.py firmware/tests/soft_back_test.py firmware/tests/gy430_port_test.py firmware/tests/pico430_port_test.py firmware/tests/p4_input_logic_test.py firmware/tests/ydp430_usb_tools_test.py firmware/tests/ydp430_upstream_check_test.py -q
 ```
 
 测试用 `cc` 编译真实的固件源码。很多用例带 `-fsanitize=address,undefined`，Windows 上要用 MSYS2 的 clang64（`C:\msys64\clang64\bin` 放进 PATH）。MinGW 的 GCC 没有这两个运行库，会让上千个用例在链接阶段失败，那不是代码问题。
