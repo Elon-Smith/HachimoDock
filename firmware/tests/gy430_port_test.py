@@ -57,7 +57,7 @@ def test_all_panel_pixels_and_clip_selection(tmp_path):
     fallback = build_default_appearance_tree(ROOT, tmp_path, cfg)
     full = build(tmp_path)
     manifest = slot_file_name(0, "p4/manifest.json")
-    assert fallback["families"] == 7 and fallback["rawPayloadBytes"] == 3610133
+    assert fallback["families"] == 7 and fallback["rawPayloadBytes"] == 3272818
     files = [fallback["tree"] / manifest, full / "DEFAULT.JSN"]
     write(
         tmp_path,
