@@ -738,3 +738,17 @@ test("Claude transcript placeholder titles do not replace a known title", () => 
   }, now);
   assert.equal(fresh.display.title, "Claude 会话");
 });
+
+test("Claude waiting notifications read in Chinese and keep the tool name", () => {
+  const card = (payload, event = "Notification") => buildClaudeHookDisplay(payload, "waiting_user", event).content;
+  assert.equal(card({ message: "Claude needs your permission to use AskUserQuestion", notification_type: "permission_prompt" }),
+    "等待你回答问题");
+  assert.equal(card({ message: "Claude needs your permission to use Bash", notification_type: "permission_prompt" }),
+    "等待你批准 Bash");
+  assert.equal(card({ message: "Claude is waiting for your input", notification_type: "idle_prompt" }), "等待你回复");
+  assert.equal(card({ tool_name: "Edit" }, "PermissionRequest"), "等待你批准 Edit");
+  assert.equal(card({}, "PermissionRequest"), "等待你批准");
+  assert.equal(card({ message: "MCP server needs a value" }, "Elicitation"), "等待你回答");
+  assert.equal(card({ message: "请确认是否继续" }), "请确认是否继续");
+  assert.equal(card({ message: "Something new from Claude Code" }), "等待确认");
+});

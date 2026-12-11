@@ -1624,6 +1624,25 @@ function firstHookLine(value, maxLength = 120) {
   return compactHookText(text.split(/[。！？!?\n]/)[0] || text, maxLength);
 }
 
+const CJK_TEXT = /[㐀-鿿]/;
+
+// Claude Code words its waiting notifications in English ("Claude needs your
+// permission to use Bash", "Claude is waiting for your input"). The card says
+// the same in Chinese and keeps the tool name; a Chinese message is kept as is.
+function claudeWaitingText(payload, event, notification) {
+  if (CJK_TEXT.test(notification)) return notification;
+  const type = compactHookText(payload?.notification_type, 80);
+  const tool = compactHookText(payload?.tool_name, 80)
+    || (notification.match(/permission to use (\S+)/i) || [])[1] || "";
+  if (tool === "AskUserQuestion") return "等待你回答问题";
+  if (event === "PermissionRequest" || type === "permission_prompt" || /permission/i.test(notification)) {
+    return tool ? `等待你批准 ${tool}` : "等待你批准";
+  }
+  if (event === "Elicitation" || type === "elicitation_dialog") return "等待你回答";
+  if (type === "idle_prompt" || /waiting for your input/i.test(notification)) return "等待你回复";
+  return "等待确认";
+}
+
 function buildClaudeHookDisplay(payload, status, event) {
   // Claude Desktop wraps pastes and context around the prompt; title the
   // card with the user's own words instead of a wrapper tag.
@@ -1640,7 +1659,9 @@ function buildClaudeHookDisplay(payload, status, event) {
     content = toolName ? `正在执行 ${toolName}` : "正在执行任务";
   } else if (event === "Stop") content = finalMessage || "已完成";
   else if (event === "StopFailure" || event === "PostToolUseFailure") content = notification || "执行失败";
-  else if (event === "Notification" || event === "Elicitation" || event === "PermissionRequest") content = notification || "等待确认";
+  else if (event === "Notification" || event === "Elicitation" || event === "PermissionRequest") {
+    content = claudeWaitingText(payload, event, notification);
+  }
   else if (status === "working") content = "正在处理";
   else if (status === "speaking") content = finalMessage || "正在回复";
   else if (status === "waiting_user") content = "等待确认";
@@ -1892,7 +1913,7 @@ function publishPermissionRequest(config, payload) {
     rawState: "permission_request",
     reason: "clawd.PermissionRequest",
     event: "PermissionRequest",
-    display: buildClaudeHookDisplay({}, "waiting_user", "PermissionRequest"),
+    display: buildClaudeHookDisplay({ tool_name: payload.tool_name }, "waiting_user", "PermissionRequest"),
     sessionId: typeof payload.session_id === "string" ? payload.session_id : undefined,
     detail: {
       toolName: typeof payload.tool_name === "string" ? payload.tool_name : undefined,
